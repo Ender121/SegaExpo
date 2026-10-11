@@ -1,0 +1,110 @@
+name: Build RSDKv4 Android (sega-classics)
+
+# Compila el APK de Android de cualquier repo y rama de RSDKv4-Decompilation.
+# Este archivo vive en tu propio repo y baja el codigo de otro, asi que no hace
+# falta hacer fork ni importar nada. Por defecto compila la rama sega-classics
+# del repo original.
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: "Repo a compilar (usuario/nombre)"
+        type: string
+        default: RSDKModding/RSDKv4-Decompilation
+      ref:
+        description: "Rama a compilar"
+        type: string
+        default: sega-classics
+      disable_plus:
+        description: "Compilar con RETRO_DISABLE_PLUS (recomendado)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  DISABLE_PLUS: ${{ inputs.disable_plus }}
+  OGG_TAG: v1.3.5
+  VORBIS_TAG: v1.3.7
+  THEORA_TAG: v1.1.1
+  SDL_TAG: release-2.28.3
+  ANDROID_NDK: 22.1.7171670
+  ANDROID_PLATFORM: android-29
+  ANDROID_BUILD_TOOLS: 30.0.3
+  ANDROID_CMAKE: 3.10.2.4988404
+
+jobs:
+  v4-android:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          submodules: recursive
+
+      # sdkmanager necesita JDK 17+ y Gradle 7.2 necesita JDK 11:
+      # por eso el SDK se instala ANTES de fijar Java 11.
+      - name: Install Android SDK components
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" \
+            "platforms;${ANDROID_PLATFORM}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}" \
+            "ndk;${ANDROID_NDK}" \
+            "cmake;${ANDROID_CMAKE}"
+
+      - name: Set up Java 11
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 11
+
+      - name: Fetch native dependencies (ogg, vorbis, theora, SDL2)
+        run: |
+          set -euo pipefail
+          DEPS=dependencies/android
+          git clone --depth 1 --branch "$OGG_TAG"    https://github.com/xiph/ogg.git    "$DEPS/libogg"
+          git clone --depth 1 --branch "$VORBIS_TAG" https://github.com/xiph/vorbis.git "$DEPS/libvorbis"
+          git clone --depth 1 --branch "$THEORA_TAG" https://github.com/xiph/theora.git "$DEPS/libtheora"
+          git clone --depth 1 --branch "$SDL_TAG"    https://github.com/libsdl-org/SDL.git android/app/jni/SDL
+          cp "$DEPS/config_types.h" "$DEPS/libogg/include/ogg/config_types.h"
+
+      - name: Verify dependency layout
+        run: |
+          set -euo pipefail
+          for f in \
+            dependencies/android/libogg/src/bitwise.c \
+            dependencies/android/libogg/include/ogg/config_types.h \
+            dependencies/android/libvorbis/lib/vorbisfile.c \
+            dependencies/android/libtheora/lib/decode.c \
+            dependencies/android/libtheora/include/theora/theoradec.h \
+            dependencies/all/theoraplay/theoraplay.c \
+            dependencies/all/tinyxml2/tinyxml2.cpp \
+            android/app/jni/SDL/CMakeLists.txt \
+            android/app/jni/src/CMakeLists.txt; do
+            test -f "$f" || { echo "::error::Falta $f"; exit 1; }
+          done
+
+      # jcenter() esta descontinuado y a veces falla; solo se cambia la copia del runner.
+      - name: Replace deprecated jcenter()
+        run: sed -i 's/jcenter()/mavenCentral()/g' android/build.gradle
+
+      - name: Build RSDKv4 Android (debug APK)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          EXTRA=""
+          if [ "$DISABLE_PLUS" = "true" ]; then EXTRA="-PRETRO_DISABLE_PLUS"; fi
+          ./gradlew assembleDebug --no-daemon --stacktrace $EXTRA
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: v4-sega-classics-android
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

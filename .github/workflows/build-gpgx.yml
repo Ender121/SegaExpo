@@ -1,0 +1,18 @@
+name: build-gpgx
+on:
+  push:
+    branches: [ci-emu-build]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Clone Genesis Plus GX
+        run: git clone --depth 1 https://github.com/ekeeke/Genesis-Plus-GX.git gpgx
+      - name: Build libretro core
+        working-directory: gpgx
+        run: make -f Makefile.libretro -j4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpgx-libretro
+          path: gpgx/genesis_plus_gx_libretro.so

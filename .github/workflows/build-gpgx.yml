@@ -3,6 +3,8 @@ on:
   push:
     branches: [ci-emu-build]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -16,3 +18,9 @@ jobs:
         with:
           name: gpgx-libretro
           path: gpgx/genesis_plus_gx_libretro.so
+      - name: Commit core to branch
+        run: |
+          mkdir -p out && cp gpgx/genesis_plus_gx_libretro.so out/
+          git config user.name github-actions && git config user.email actions@github.com
+          git add -f out/genesis_plus_gx_libretro.so
+          git commit -m "build: gpgx libretro core" && git push origin HEAD:ci-emu-build

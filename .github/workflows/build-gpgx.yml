@@ -18,9 +18,14 @@ jobs:
         with:
           name: gpgx-libretro
           path: gpgx/genesis_plus_gx_libretro.so
+      - uses: actions/checkout@v4
+        with:
+          ref: ci-emu-build
+          path: repo
       - name: Commit core to branch
         run: |
-          mkdir -p out && cp gpgx/genesis_plus_gx_libretro.so out/
+          mkdir -p repo/out && cp gpgx/genesis_plus_gx_libretro.so repo/out/
+          cd repo
           git config user.name github-actions && git config user.email actions@github.com
           git add -f out/genesis_plus_gx_libretro.so
           git commit -m "build: gpgx libretro core" && git push origin HEAD:ci-emu-build

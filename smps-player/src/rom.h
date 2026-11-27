@@ -16,6 +16,7 @@ typedef struct {
 
 uint8_t *file_read(const char *path, int *len);
 int rom_load(rom_t *r, const char *path);   /* 0 = ok */
+int rom_load_buf(rom_t *r, uint8_t *data, int len); /* toma posesión de data (malloc); 0 = ok */
 void rom_free(rom_t *r);
 /* Convierte a PCM de 8 bits con signo. fmt: 0 = PCM sin signo de 8 bits, 1 = DPCM de 4 bits. */
 int8_t *rom_pcm_convert(const uint8_t *rom, int romlen, int off, int len, int fmt, int *outlen);

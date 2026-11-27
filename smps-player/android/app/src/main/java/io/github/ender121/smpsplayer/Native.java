@@ -1,0 +1,30 @@
+package io.github.ender121.smpsplayer;
+
+/** Puente al núcleo en C (YM2612 + SN76489 + driver SMPS). */
+final class Native {
+    static {
+        System.loadLibrary("smpsjni");
+    }
+
+    private Native() {}
+
+    static native void init(int sampleRate);
+    /** 0 = ok, -1 = cabecera SMPS 68k inválida. */
+    static native int loadSong(byte[] data);
+    /** Devuelve el número de canciones SMPS encontradas. */
+    static native int loadRom(byte[] data);
+    static native String[] romSongs();
+    static native String romInfo();
+    static native int playRomSong(int index);
+    static native byte[] romSongBytes(int index);
+    static native int songId(int index);
+    /** Rellena out con frames cuadros estéreo (2 * frames shorts). */
+    static native void render(short[] out, int frames);
+    static native boolean finished();
+    static native void setMute(int ymMask, int psgMask);
+    static native void setFilter(int filter);
+    static native void setPal(boolean pal);
+    static native void setVolume(float v);
+    /** Ranura 0x81..0x87; fmt 0 = PCM de 8 bits, 1 = DPCM de 4 bits. */
+    static native int setDacRom(int id, int offset, int length, int fmt, int hz);
+}

@@ -217,12 +217,9 @@ static void assign_ids(rom_t *R)
     }
 }
 
-int rom_load(rom_t *R, const char *path)
+int rom_load_buf(rom_t *R, uint8_t *u, int len)
 {
     memset(R, 0, sizeof *R);
-    int len;
-    uint8_t *u = file_read(path, &len);
-    if (!u) return -1;
     R->data = deinterleave(u, &len);
     R->len = len;
     scan_songs(R);
@@ -230,6 +227,14 @@ int rom_load(rom_t *R, const char *path)
     scan_envs(R);
     scan_pcm(R);
     return 0;
+}
+
+int rom_load(rom_t *R, const char *path)
+{
+    int len;
+    uint8_t *u = file_read(path, &len);
+    if (!u) { memset(R, 0, sizeof *R); return -1; }
+    return rom_load_buf(R, u, len);
 }
 
 void rom_free(rom_t *R)

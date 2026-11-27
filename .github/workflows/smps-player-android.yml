@@ -1,0 +1,72 @@
+name: smps-player-android
+
+on:
+  push:
+    branches: [main, master]
+    paths: ['smps-player/**', '.github/workflows/smps-player-android.yml']
+    tags: ['smps-player-v*']
+  pull_request:
+    paths: ['smps-player/**', '.github/workflows/smps-player-android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # para adjuntar el APK a un release
+
+jobs:
+  apk:
+    name: APK (minSdk 21, armeabi-v7a + arm64-v8a)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Componentes del SDK de Android
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Clave de firma (depuración) para que el APK se pueda instalar
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Compilar APK
+        working-directory: smps-player/android
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Comprobar ABIs y minSdk
+        run: |
+          APK=smps-player/android/app/build/outputs/apk/release/app-release.apk
+          unzip -l "$APK" | grep -E "lib/(armeabi-v7a|arm64-v8a)/libsmpsjni.so"
+          for abi in armeabi-v7a arm64-v8a; do
+            unzip -l "$APK" | grep -q "lib/$abi/libsmpsjni.so" || { echo "falta $abi"; exit 1; }
+          done
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$APK" | grep -E "^package|sdkVersion|native-code"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$APK" | grep -q "^minSdkVersion:'21'\|sdkVersion:'21'" || { echo "minSdk != 21"; exit 1; }
+          cp "$APK" smps-player-android.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smps-player-android
+          path: smps-player-android.apk
+          if-no-files-found: error
+
+      - name: Adjuntar al release
+        if: startsWith(github.ref, 'refs/tags/smps-player-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: smps-player-android.apk
+          generate_release_notes: true

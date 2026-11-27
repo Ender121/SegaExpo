@@ -39,6 +39,20 @@ para que los escuches y compruebes cuál es cuál.
 Se detectan ROMs `.bin/.md/.gen` y `.smd` (se desentrelazan). Es para SMPS 68k; los juegos con driver Z80 (Sonic 2/3)
 usan otro formato.
 
+## Android (minSdk 21, armeabi-v7a y arm64-v8a)
+
+`android/` es un proyecto Gradle con una app mínima (Java + NDK) que reutiliza el mismo núcleo en C:
+abre un `.bin` o una ROM, lista las canciones, reproduce, silencia canales, guarda `IDxx.bin` (mantén pulsada
+una canción) y asigna muestras DAC desde la ROM. No pide permisos (usa el selector de archivos del sistema).
+
+```sh
+cd smps-player/android
+gradle assembleRelease      # necesita Android SDK + NDK 26.3 + CMake 3.22; Gradle 8.7+ y JDK 17
+```
+
+El workflow `smps-player-android.yml` lo compila y publica `smps-player-android.apk` como artefacto
+(y lo adjunta al release de las etiquetas `smps-player-v*`). El APK va firmado con la clave de depuración.
+
 ## Licencias
 
 Nuked-OPN2 es LGPL-2.1+ y Nuked-PSG es GPL-2.0+ (Nuke.YKT). Como se enlazan juntos, el conjunto se distribuye

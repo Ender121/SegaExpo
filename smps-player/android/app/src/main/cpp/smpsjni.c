@@ -1,0 +1,210 @@
+/* Puente JNI: expone el reproductor SMPS al Java. Todo bajo un mutex, el audio corre en otro hilo. */
+#include <jni.h>
+#include <math.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "player.h"
+#include "rom.h"
+
+static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+static player_t *P;
+static rom_t R;
+static int have_rom;
+static uint8_t *song;      /* copia de la canción en reproducción (el driver apunta a ella) */
+static int song_len;
+
+#define J(name) Java_io_github_ender121_smpsplayer_Native_##name
+
+JNIEXPORT void JNICALL J(init)(JNIEnv *env, jclass c, jint sr)
+{
+    (void)env; (void)c;
+    pthread_mutex_lock(&mu);
+    if (!P) { P = malloc(sizeof *P); player_init(P, sr, 60); }
+    else P->sr = sr;
+    pthread_mutex_unlock(&mu);
+}
+
+static int load_locked(const uint8_t *d, int len, int use_rom_env)
+{
+    uint8_t *copy = malloc(len ? len : 1);
+    if (!copy) return -1;
+    memcpy(copy, d, len);
+    if (player_load_song(P, copy, len, use_rom_env && have_rom ? R.envs : NULL, use_rom_env && have_rom ? R.nenvs : 0)) {
+        free(copy);
+        return -1;
+    }
+    free(song);
+    song = copy; song_len = len;
+    return 0;
+}
+
+JNIEXPORT jint JNICALL J(loadSong)(JNIEnv *env, jclass c, jbyteArray arr)
+{
+    (void)c;
+    jsize n = (*env)->GetArrayLength(env, arr);
+    jbyte *b = (*env)->GetByteArrayElements(env, arr, NULL);
+    if (!b) return -1;
+    pthread_mutex_lock(&mu);
+    int rc = P ? load_locked((const uint8_t *)b, n, 0) : -1;
+    pthread_mutex_unlock(&mu);
+    (*env)->ReleaseByteArrayElements(env, arr, b, JNI_ABORT);
+    return rc;
+}
+
+JNIEXPORT jint JNICALL J(loadRom)(JNIEnv *env, jclass c, jbyteArray arr)
+{
+    (void)c;
+    jsize n = (*env)->GetArrayLength(env, arr);
+    uint8_t *copy = malloc(n ? n : 1);
+    if (!copy) return -1;
+    (*env)->GetByteArrayRegion(env, arr, 0, n, (jbyte *)copy);
+    pthread_mutex_lock(&mu);
+    if (have_rom) { rom_free(&R); have_rom = 0; }
+    rom_load_buf(&R, copy, n);
+    have_rom = 1;
+    int count = R.nsongs;
+    pthread_mutex_unlock(&mu);
+    return count;
+}
+
+JNIEXPORT jobjectArray JNICALL J(romSongs)(JNIEnv *env, jclass c)
+{
+    (void)c;
+    pthread_mutex_lock(&mu);
+    int n = have_rom ? R.nsongs : 0;
+    jclass sc = (*env)->FindClass(env, "java/lang/String");
+    jobjectArray out = (*env)->NewObjectArray(env, n, sc, NULL);
+    for (int i = 0; i < n; i++) {
+        char line[160];
+        rom_song_t *s = &R.songs[i];
+        char id[16];
+        if (s->id >= 0) snprintf(id, sizeof id, "ID%02X", s->id); else snprintf(id, sizeof id, "----");
+        snprintf(line, sizeof line, "%s  0x%06X  %d B  %d FM/DAC + %d PSG  tempo %d/%d",
+                 id, s->addr, s->len, s->nfm, s->npsg, s->tempo, s->div);
+        jstring js = (*env)->NewStringUTF(env, line);
+        (*env)->SetObjectArrayElement(env, out, i, js);
+        (*env)->DeleteLocalRef(env, js);
+    }
+    pthread_mutex_unlock(&mu);
+    return out;
+}
+
+JNIEXPORT jstring JNICALL J(romInfo)(JNIEnv *env, jclass c)
+{
+    (void)c;
+    char line[160];
+    pthread_mutex_lock(&mu);
+    if (have_rom)
+        snprintf(line, sizeof line, "%d KB, %d canciones SMPS, %d envolventes PSG%s", R.len / 1024, R.nsongs, R.nenvs,
+                 R.nenvs ? "" : " (aproximadas)");
+    else snprintf(line, sizeof line, "sin ROM");
+    pthread_mutex_unlock(&mu);
+    return (*env)->NewStringUTF(env, line);
+}
+
+JNIEXPORT jint JNICALL J(playRomSong)(JNIEnv *env, jclass c, jint idx)
+{
+    (void)env; (void)c;
+    int rc = -1;
+    pthread_mutex_lock(&mu);
+    if (P && have_rom && idx >= 0 && idx < R.nsongs)
+        rc = load_locked(R.data + R.songs[idx].addr, R.songs[idx].len, 1);
+    pthread_mutex_unlock(&mu);
+    return rc;
+}
+
+JNIEXPORT jbyteArray JNICALL J(romSongBytes)(JNIEnv *env, jclass c, jint idx)
+{
+    (void)c;
+    jbyteArray out = NULL;
+    pthread_mutex_lock(&mu);
+    if (have_rom && idx >= 0 && idx < R.nsongs) {
+        out = (*env)->NewByteArray(env, R.songs[idx].len);
+        if (out) (*env)->SetByteArrayRegion(env, out, 0, R.songs[idx].len, (const jbyte *)(R.data + R.songs[idx].addr));
+    }
+    pthread_mutex_unlock(&mu);
+    return out;
+}
+
+JNIEXPORT jint JNICALL J(songId)(JNIEnv *env, jclass c, jint idx)
+{
+    (void)env; (void)c;
+    pthread_mutex_lock(&mu);
+    int id = (have_rom && idx >= 0 && idx < R.nsongs) ? R.songs[idx].id : -1;
+    pthread_mutex_unlock(&mu);
+    return id;
+}
+
+/* Rellena out con `frames` cuadros estéreo de 16 bits. */
+JNIEXPORT void JNICALL J(render)(JNIEnv *env, jclass c, jshortArray out, jint frames)
+{
+    (void)c;
+    static float buf[4096 * 2];
+    if (frames > 4096) frames = 4096;
+    pthread_mutex_lock(&mu);
+    if (P) player_render(P, buf, frames); else memset(buf, 0, sizeof(float) * 2 * frames);
+    pthread_mutex_unlock(&mu);
+    jshort tmp[4096 * 2];
+    for (int i = 0; i < frames * 2; i++) {
+        float v = buf[i] * 32767.f;
+        tmp[i] = (jshort)(v > 32767.f ? 32767 : v < -32768.f ? -32768 : lrintf(v));
+    }
+    (*env)->SetShortArrayRegion(env, out, 0, frames * 2, tmp);
+}
+
+JNIEXPORT jboolean JNICALL J(finished)(JNIEnv *env, jclass c)
+{
+    (void)env; (void)c;
+    pthread_mutex_lock(&mu);
+    int f = !P || !P->loaded || P->smps.finished;
+    pthread_mutex_unlock(&mu);
+    return f ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL J(setMute)(JNIEnv *env, jclass c, jint ym, jint psg)
+{
+    (void)env; (void)c;
+    pthread_mutex_lock(&mu);
+    if (P) { P->ym_mute = (unsigned)ym; P->psg_mute = (unsigned)psg; chips_set_mute(P->chips, (unsigned)ym, (unsigned)psg); }
+    pthread_mutex_unlock(&mu);
+}
+
+JNIEXPORT void JNICALL J(setFilter)(JNIEnv *env, jclass c, jint f)
+{
+    (void)env; (void)c;
+    pthread_mutex_lock(&mu);
+    if (P) P->filter = f;
+    pthread_mutex_unlock(&mu);
+}
+
+JNIEXPORT void JNICALL J(setPal)(JNIEnv *env, jclass c, jboolean pal)
+{
+    (void)env; (void)c;
+    pthread_mutex_lock(&mu);
+    if (P) P->fps = pal ? 50 : 60;
+    pthread_mutex_unlock(&mu);
+}
+
+JNIEXPORT void JNICALL J(setVolume)(JNIEnv *env, jclass c, jfloat v)
+{
+    (void)env; (void)c;
+    pthread_mutex_lock(&mu);
+    if (P) chips_set_gain(P->chips, 6.0 * (v / 0.7), 1.0 * (v / 0.7));
+    pthread_mutex_unlock(&mu);
+}
+
+/* Muestra DAC desde la ROM cargada: ranura 0x81..0x87, formato 0 = PCM 8 bits, 1 = DPCM 4 bits. */
+JNIEXPORT jint JNICALL J(setDacRom)(JNIEnv *env, jclass c, jint id, jint off, jint len, jint fmt, jint hz)
+{
+    (void)env; (void)c;
+    int rc = -1, n;
+    pthread_mutex_lock(&mu);
+    if (P && have_rom) {
+        int8_t *d = rom_pcm_convert(R.data, R.len, off, len, fmt, &n);
+        if (d) rc = player_set_sample(P, id, d, n, hz);
+    }
+    pthread_mutex_unlock(&mu);
+    return rc;
+}

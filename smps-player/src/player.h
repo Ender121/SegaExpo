@@ -1,0 +1,24 @@
+#ifndef PLAYER_H
+#define PLAYER_H
+#include "smps.h"
+
+typedef struct {
+    chips_t *chips;
+    smps_t smps;
+    sample_t samples[9];   /* 0x80..0x87 y [8] = comodín */
+    int8_t *owned[9];
+    int sr, fps, filter;    /* filter: 0 ninguno, 1 = 3,4 kHz, 2 = 8 kHz */
+    double frame_acc, c_acc, hp[2], xl[2], lp[2];
+    float srcl[8200], srcr[8200];
+    unsigned ym_mute, psg_mute;
+    int loaded;
+} player_t;
+
+void player_init(player_t *p, int sr, int fps);
+void player_default_samples(player_t *p);
+int player_set_sample(player_t *p, int id, int8_t *data, int len, double rate); /* toma posesión */
+int player_load_song(player_t *p, const uint8_t *d, int len, const psg_env_t *env, int nenv);
+void player_render(player_t *p, float *out, int frames);   /* estéreo entrelazado */
+void player_free(player_t *p);
+
+#endif

@@ -1,0 +1,59 @@
+cmake_minimum_required(VERSION 3.14)
+project(smps-player VERSION 1.0.0 LANGUAGES C)
+
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+option(WITH_SDL2 "Salida de audio en vivo con SDL2" ON)
+
+add_library(nuked STATIC
+  third_party/nuked-opn2/ym3438.c
+  third_party/nuked-psg/ympsg.c)
+target_include_directories(nuked PUBLIC third_party/nuked-opn2 third_party/nuked-psg)
+if(NOT MSVC)
+  target_compile_options(nuked PRIVATE -O2)
+endif()
+
+add_executable(smps-player
+  src/main.c src/player.c src/smps.c src/chips.c src/rom.c src/wav.c)
+target_link_libraries(smps-player PRIVATE nuked)
+target_compile_definitions(smps-player PRIVATE SMPS_VERSION="${PROJECT_VERSION}")
+if(NOT WIN32)
+  target_link_libraries(smps-player PRIVATE m)
+endif()
+if(NOT MSVC)
+  target_compile_options(smps-player PRIVATE -Wall -Wextra)
+endif()
+
+if(WITH_SDL2)
+  find_package(SDL2 CONFIG QUIET)
+  if(NOT SDL2_FOUND)
+    find_package(PkgConfig QUIET)
+    if(PKG_CONFIG_FOUND)
+      pkg_check_modules(SDL2PC QUIET IMPORTED_TARGET sdl2)
+    endif()
+  endif()
+  if(TARGET SDL2::SDL2)
+    target_link_libraries(smps-player PRIVATE SDL2::SDL2)
+    target_compile_definitions(smps-player PRIVATE HAVE_SDL2)
+    message(STATUS "SDL2: encontrado (CMake)")
+  elseif(TARGET PkgConfig::SDL2PC)
+    target_link_libraries(smps-player PRIVATE PkgConfig::SDL2PC)
+    target_compile_definitions(smps-player PRIVATE HAVE_SDL2)
+    message(STATUS "SDL2: encontrado (pkg-config)")
+  else()
+    message(WARNING "SDL2 no encontrado: se compila sin audio en vivo (solo --wav)")
+  endif()
+endif()
+
+enable_testing()
+add_test(NAME render-wav
+  COMMAND ${CMAKE_COMMAND}
+    -DEXE=$<TARGET_FILE:smps-player>
+    -DSRC=${CMAKE_SOURCE_DIR}/tests/beep.bin
+    -DOUT=${CMAKE_BINARY_DIR}/test-beep.wav
+    -P ${CMAKE_SOURCE_DIR}/tests/run_render.cmake)
+install(TARGETS smps-player RUNTIME DESTINATION bin)

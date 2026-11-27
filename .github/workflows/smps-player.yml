@@ -52,6 +52,7 @@ jobs:
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-SDL2
             mingw-w64-ucrt-x86_64-python
+            zip
 
       - name: Configurar
         run: cmake -S smps-player -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -83,7 +84,7 @@ jobs:
         run: |
           cd dist
           if [ "${{ runner.os }}" = "Windows" ]; then
-            7z a smps-player-${{ matrix.name }}.zip smps-player-${{ matrix.name }} || zip -r smps-player-${{ matrix.name }}.zip smps-player-${{ matrix.name }}
+            zip -r smps-player-${{ matrix.name }}.zip smps-player-${{ matrix.name }}
           else
             tar czf smps-player-${{ matrix.name }}.tar.gz smps-player-${{ matrix.name }}
           fi

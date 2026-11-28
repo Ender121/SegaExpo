@@ -29,6 +29,9 @@ static void snd_write(int len)
     S.outn = n;
 }
 
+/* vaciado de cache de instrucciones (lo usa el compilador del SVP en ARM) */
+void cache_flush_d_inval_i(void *start, void *end) { __builtin___clear_cache((char *)start, (char *)end); }
+
 /* CD (MP3) no se usa */
 int mp3_get_bitrate(void *f, int size) { (void)f; (void)size; return 0; }
 void mp3_start_play(void *f, int pos) { (void)f; (void)pos; }

@@ -1,22 +1,34 @@
 package io.github.ender121.smpsplayer;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.drawable.BitmapDrawable;
+import android.net.Uri;
 import android.os.Bundle;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
+import java.io.OutputStream;
 
-/** Visor de VRAM: sprites cargados en ese momento (tabla de atributos) y hoja de baldosas con la paleta elegida. */
+/**
+ * Visor de VRAM y editor de sprites: toca un sprite o una baldosa para editar sus píxeles. Las ediciones se mantienen
+ * toda la sesión (se reescriben en la VRAM tras cada cuadro) y «Guardar ROM modificada» las vuelca en la ROM.
+ */
 public class VramActivity extends Activity {
+    private static final int REQ_SAVE = 1;
     private final int[] sprPix = new int[320 * 256], sprInfo = new int[80 * 6], tilePix = new int[512 * 256];
     private ImageView spr, tiles;
     private TextView info;
-    private int pal;
+    private int pal, nSprites;
+    private SpriteSession.Result pending;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -37,6 +49,10 @@ public class VramActivity extends Activity {
         bar.addView(refresh, new LinearLayout.LayoutParams(0, -2, 1f));
         bar.addView(palBtn, new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(bar);
+        Button save = new Button(this);
+        save.setText("Guardar ROM modificada");
+        save.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { saveRom(); } });
+        root.addView(save);
 
         ScrollView sv = new ScrollView(this);
         LinearLayout body = new LinearLayout(this);
@@ -44,10 +60,29 @@ public class VramActivity extends Activity {
         info = new TextView(this);
         body.addView(info);
         spr = image(body);
+        spr.setOnTouchListener(new View.OnTouchListener() {
+            public boolean onTouch(View v, MotionEvent e) {
+                if (e.getActionMasked() == MotionEvent.ACTION_UP && v.getWidth() > 0 && v.getHeight() > 0) {
+                    int cx = (int) (e.getX() * 10 / v.getWidth()), cy = (int) (e.getY() * 8 / v.getHeight());
+                    int n = cy * 10 + cx;
+                    if (n >= 0 && n < nSprites) editSprite(n);
+                }
+                return true;
+            }
+        });
         TextView t = new TextView(this);
-        t.setText("Baldosas de la VRAM (2048, 64 por fila)");
+        t.setText("Baldosas de la VRAM (2048, 64 por fila). Toca una para editarla.");
         body.addView(t);
         tiles = image(body);
+        tiles.setOnTouchListener(new View.OnTouchListener() {
+            public boolean onTouch(View v, MotionEvent e) {
+                if (e.getActionMasked() == MotionEvent.ACTION_UP && v.getWidth() > 0 && v.getHeight() > 0) {
+                    int tx = (int) (e.getX() * 64 / v.getWidth()), ty = (int) (e.getY() * 32 / v.getHeight());
+                    if (tx >= 0 && tx < 64 && ty >= 0 && ty < 32) editTiles(ty * 64 + tx, 1, 1, pal);
+                }
+                return true;
+            }
+        });
         sv.addView(body);
         root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
@@ -71,13 +106,121 @@ public class VramActivity extends Activity {
 
     private void refresh() {
         int n = Native.picoSprites(sprPix, sprInfo);
-        if (n < 0) { info.setText("No hay ROM en ejecución."); return; }
-        StringBuilder sb = new StringBuilder("Sprites cargados: " + n + "  (rejilla de 32x32, de izquierda a derecha)\n");
+        if (n < 0) { info.setText("No hay ROM en ejecución."); nSprites = 0; return; }
+        nSprites = n;
+        StringBuilder sb = new StringBuilder("Sprites cargados: " + n + " (toca uno para editarlo). Baldosas editadas en esta sesión: "
+                + SpriteSession.cur.size() + "\n");
         for (int i = 0; i < n; i++)
             sb.append(String.format("#%d  pos %d,%d  %dx%d baldosas  tile %03X  pal %d\n", i, sprInfo[i * 6], sprInfo[i * 6 + 1],
                     sprInfo[i * 6 + 2], sprInfo[i * 6 + 3], sprInfo[i * 6 + 4], sprInfo[i * 6 + 5]));
         info.setText(sb);
         show(spr, sprPix, 320, 256);
         if (Native.picoTiles(tilePix, pal) == 0) show(tiles, tilePix, 512, 256);
+    }
+
+    private void editSprite(int n) {
+        editTiles(sprInfo[n * 6 + 4], sprInfo[n * 6 + 2], sprInfo[n * 6 + 3], sprInfo[n * 6 + 5]);
+    }
+
+    /** Editor de píxeles para hs x vs baldosas a partir de 'tile' (los sprites van por columnas). Se edita el dibujo tal cual está en la VRAM. */
+    private void editTiles(final int tile, final int hs, final int vs, int palette) {
+        final int[] cram = new int[64];
+        if (Native.picoCram(cram) != 0) return;
+        final int w = hs * 8, h = vs * 8;
+        final PixelEditor ed = new PixelEditor(this, w, h);
+        for (int i = 0; i < 16; i++) ed.pal[i] = cram[(palette & 3) * 16 + i] | 0xFF000000;
+        final byte[][] now = new byte[hs * vs][32];
+        for (int cx = 0; cx < hs; cx++)
+            for (int cy = 0; cy < vs; cy++) {
+                int k = cx * vs + cy;
+                Native.picoTileGet((tile + k) & 0x7FF, now[k]);
+                PixelEditor.tileToPixels(now[k], ed.idx, w, cx * 8, cy * 8);
+            }
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(16, 8, 16, 8);
+        final TextView sel = new TextView(this);
+        sel.setText("Color 1 seleccionado (0 = transparente)");
+        box.addView(sel);
+        LinearLayout[] rows = {new LinearLayout(this), new LinearLayout(this)};
+        for (int i = 0; i < 16; i++) {
+            final int ci = i;
+            Button c = new Button(this);
+            c.setText(Integer.toHexString(i).toUpperCase());
+            c.setMinWidth(0); c.setMinimumWidth(0); c.setPadding(0, 0, 0, 0);
+            c.setBackgroundColor(i == 0 ? 0xFF404040 : ed.pal[i]);
+            int lum = ((ed.pal[i] >> 16 & 255) * 3 + (ed.pal[i] >> 8 & 255) * 6 + (ed.pal[i] & 255)) / 10;
+            c.setTextColor(i != 0 && lum > 128 ? 0xFF000000 : 0xFFFFFFFF);
+            c.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { ed.sel = ci; sel.setText("Color " + Integer.toHexString(ci).toUpperCase() + " seleccionado" + (ci == 0 ? " (transparente)" : "")); }
+            });
+            rows[i / 8].addView(c, new LinearLayout.LayoutParams(0, (int) (40 * getResources().getDisplayMetrics().density), 1f));
+        }
+        box.addView(rows[0]);
+        box.addView(rows[1]);
+        box.addView(ed, new LinearLayout.LayoutParams(-1, -2));
+        ScrollView dsv = new ScrollView(this);
+        dsv.addView(box);
+
+        new AlertDialog.Builder(this)
+                .setTitle(hs * vs == 1 ? "Baldosa " + Integer.toHexString(tile).toUpperCase() : "Sprite (baldosa " + Integer.toHexString(tile).toUpperCase() + ", " + hs + "x" + vs + ")")
+                .setView(dsv)
+                .setPositiveButton("Aplicar", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int which) {
+                        for (int cx = 0; cx < hs; cx++)
+                            for (int cy = 0; cy < vs; cy++) {
+                                int k = cx * vs + cy;
+                                byte[] nt = new byte[32];
+                                PixelEditor.pixelsToTile(ed.idx, w, cx * 8, cy * 8, nt);
+                                if (!SpriteSession.same(nt, now[k])) SpriteSession.edit((tile + k) & 0x7FF, now[k], nt);
+                            }
+                        refresh();
+                    }
+                })
+                .setNeutralButton("Revertir", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int which) {
+                        for (int k = 0; k < hs * vs; k++) SpriteSession.revert((tile + k) & 0x7FF);
+                        refresh();
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void saveRom() {
+        if (SpriteSession.rom == null) { Toast.makeText(this, "No hay ROM cargada.", Toast.LENGTH_SHORT).show(); return; }
+        if (SpriteSession.cur.isEmpty()) { Toast.makeText(this, "Todavía no editaste ninguna baldosa.", Toast.LENGTH_SHORT).show(); return; }
+        pending = SpriteSession.patchRom();
+        if (pending.patched == 0) {
+            new AlertDialog.Builder(this).setTitle("No se puede guardar")
+                    .setMessage("No encontré el dibujo original de las baldosas editadas en la ROM (sin coincidencia: " + pending.notFound
+                            + ", ambiguas: " + pending.ambiguous + "). Suele pasar con arte comprimido (Nemesis, Kosinski…): ese solo se puede editar en la sesión.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/octet-stream");
+        i.putExtra(Intent.EXTRA_TITLE, "rom_modificada.bin");
+        startActivityForResult(i, REQ_SAVE);
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_SAVE || res != RESULT_OK || data == null || data.getData() == null || pending == null) return;
+        try {
+            Uri uri = data.getData();
+            OutputStream os = getContentResolver().openOutputStream(uri);
+            if (os == null) throw new Exception("no se pudo escribir");
+            try { os.write(pending.rom); } finally { os.close(); }
+            new AlertDialog.Builder(this).setTitle("ROM guardada")
+                    .setMessage("Baldosas parcheadas en la ROM: " + pending.patched + "\nSin coincidencia (arte comprimido): " + pending.notFound
+                            + "\nAmbiguas (omitidas): " + pending.ambiguous)
+                    .setPositiveButton("OK", null).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 }

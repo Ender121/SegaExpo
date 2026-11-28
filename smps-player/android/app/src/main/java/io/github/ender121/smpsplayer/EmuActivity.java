@@ -75,7 +75,7 @@ public class EmuActivity extends Activity {
         root.addView(load, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START));
 
         // Cruceta (abajo a la izquierda) y botones (abajo a la derecha)
-        int u = Math.round(56 * getResources().getDisplayMetrics().density);
+        int u = Math.round(48 * getResources().getDisplayMetrics().density);
         addPad(root, "▲", UP, u, Gravity.BOTTOM | Gravity.START, u, 2 * u);
         addPad(root, "▼", DOWN, u, Gravity.BOTTOM | Gravity.START, u, 0);
         addPad(root, "◀", LEFT, u, Gravity.BOTTOM | Gravity.START, 0, u);
@@ -92,6 +92,11 @@ public class EmuActivity extends Activity {
         bt.setText(label);
         bt.setAlpha(0.45f);
         bt.setPadding(0, 0, 0, 0);
+        bt.setMinWidth(0);
+        bt.setMinimumWidth(0);
+        bt.setMinHeight(0);
+        bt.setMinimumHeight(0);
+        bt.setAllCaps(false);
         bt.setOnTouchListener(new View.OnTouchListener() {
             public boolean onTouch(View v, MotionEvent e) {
                 int a = e.getActionMasked();
@@ -124,13 +129,17 @@ public class EmuActivity extends Activity {
         ready = false;
         InputStream in = getContentResolver().openInputStream(uri);
         if (in == null) throw new Exception("no se pudo abrir el archivo");
-        File f = new File(getCacheDir(), "pico_rom.bin");
-        FileOutputStream fo = new FileOutputStream(f);
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
         try {
             byte[] buf = new byte[65536];
-            int n; long tot = 0;
-            while ((n = in.read(buf)) > 0) { fo.write(buf, 0, n); tot += n; if (tot > 16L << 20) throw new Exception("archivo demasiado grande"); }
-        } finally { fo.close(); in.close(); }
+            int n;
+            while ((n = in.read(buf)) > 0) { bo.write(buf, 0, n); if (bo.size() > 16 << 20) throw new Exception("archivo demasiado grande"); }
+        } finally { in.close(); }
+        byte[] data = bo.toByteArray();
+        SpriteSession.setRom(data);               // si es otra ROM se descartan las ediciones; si es la misma se reaplican
+        File f = new File(getCacheDir(), "pico_rom.bin");
+        FileOutputStream fo = new FileOutputStream(f);
+        try { fo.write(data); } finally { fo.close(); }
         status.setText("Arrancando la consola…");
         status.setVisibility(View.VISIBLE);
         int sr = AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC);
@@ -151,6 +160,7 @@ public class EmuActivity extends Activity {
         if (rc < 0) { status.setText("PicoDrive no pudo abrir esa ROM."); return; }
         status.setVisibility(View.GONE);
         pad = 0;
+        SpriteSession.reapply();
         ready = true;
         startThreads();
     }

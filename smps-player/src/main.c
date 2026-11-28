@@ -1,5 +1,6 @@
 /* smps-player: reproductor/extractor de SMPS 68k (Sonic 1) con YM2612 y SN76489 emulados. */
 #include "picodrv.h"
+#include "pico_songs.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -143,7 +144,7 @@ static void sdl_pico_cb(void *ud, Uint8 *stream, int len)
 #endif
 
 static int run_pico(const char *rom, int song, int rate, double seconds, const char *wavout, int boot,
-                    const char *lib, const char *game, const char *mailbox, double volume, int assert_sound)
+                    const char *lib, const char *game, const char *mailbox, double volume, int assert_sound, int list)
 {
     picodrv_t pd; char err[256];
     if (picodrv_load(&pd, lib, err, sizeof err)) { fprintf(stderr, "%s\n", err); return 1; }
@@ -165,6 +166,12 @@ static int run_pico(const char *rom, int song, int rate, double seconds, const c
     }
     printf("Juego: %s (%s)\n", pd.game_name(), rom);
     if (pd.game() == 0) { fprintf(stderr, "No se reconoce el juego: usa --game o --mailbox.\n"); }
+    if (list) {
+        int n; const pico_song_t *l = pico_song_list(pd.game(), &n);
+        for (int i = 0; i < n; i++) printf("%02X  %s\n", l[i].id, l[i].name);
+        picodrv_unload(&pd);
+        return 0;
+    }
     pd.boot(boot);
     if (song >= 0 && pd.play(song)) { fprintf(stderr, "No se pudo pedir la cancion %02X (buzon no disponible).\n", song); }
     int sr = pd.rate();
@@ -274,7 +281,7 @@ int main(int argc, char **argv)
     if (!bin && !rompath) { usage(); return 2; }
     if (use_pico) {
         if (!rompath) { fprintf(stderr, "--pico requiere --rom JUEGO\n"); return 2; }
-        return run_pico(rompath, song, rate, seconds, wavout, pboot, plib, pgame, pmail, volume, assert_sound);
+        return run_pico(rompath, song, rate, seconds, wavout, pboot, plib, pgame, pmail, volume, assert_sound, list);
     }
 
     rom_t R; int have_rom = 0;

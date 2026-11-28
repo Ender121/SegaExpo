@@ -19,6 +19,7 @@ propio driver de sonido desde la ROM y el reproductor le pide la canción. Sin v
 (≈400x tiempo real en un PC) y suena como en la consola. Hace falta la ROM.
 
 ```sh
+smps-player --rom sonic3k.md --pico --list                      # escanea la ROM: juego detectado + lista de canciones (ID y nombre)
 smps-player --rom sonic3k.md --pico --song 01                   # reproduce el ID 01 (AIZ 1 en S3&K)
 smps-player --rom sonic2.md  --pico --song 82 --wav ehz.wav     # Sonic 2: 0x81.. = canciones
 smps-player --rom otro.md --pico --mailbox z:1C0A --song 03     # juego sin preajuste: buzon en la RAM del Z80
@@ -28,6 +29,9 @@ smps-player --rom otro.md --pico --mailbox z:1C0A --song 03     # juego sin prea
   **S2** (RAM Z80 `1B88`, comprobado con el código fuente), **S3 / S&K** (RAM Z80 `1C0A`, `zMusicNumber`, comprobado con el
   desensamblado), **S3D Blast** (se asume el mismo que S3K, **sin verificar**: si no suena, usa `--mailbox`).
   Sonic 1 usa un driver de 68k dentro del propio juego: para S1 sigue usándose el modo normal (`--rom`/`--song`).
+- En la app Android, al abrir una ROM con PicoDrive se detecta el juego y aparece la lista de canciones: tocas una y el driver
+  del propio juego la reproduce. Los nombres vienen de los desensamblados de S2 y S3K; S3 (mismo mapa que S&K) y S3D (lista
+  genérica de IDs 01–40) están sin verificar con ROM real.
 - Tras arrancar el juego (`--pico-boot` cuadros, 240 por defecto) se **congela el 68000** para que el juego no pise la
   canción con sus propios sonidos; solo corre el Z80 con el driver.
 - Los IDs de canción son los del juego (S3&K: `01`=AIZ1 … `2A`=1UP; S2: `81`…`9F`).

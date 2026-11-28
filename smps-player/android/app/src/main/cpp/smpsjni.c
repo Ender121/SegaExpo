@@ -8,6 +8,7 @@
 #include "player.h"
 #include "rom.h"
 #include "picodrv.h"
+#include "pico_songs.h"
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static player_t *P;
@@ -175,6 +176,26 @@ JNIEXPORT jint JNICALL J(picoPlay)(JNIEnv *env, jclass c, jint id)
     if (pico_on) rc = PD.play(id);
     pthread_mutex_unlock(&mu);
     return rc;
+}
+
+/* Lista de canciones del juego detectado: "XX  Nombre" (XX = ID hex que se pide al driver). */
+JNIEXPORT jobjectArray JNICALL J(picoSongs)(JNIEnv *env, jclass c)
+{
+    int game = 0, n = 0;
+    pthread_mutex_lock(&mu);
+    if (pico_on) game = PD.game();
+    pthread_mutex_unlock(&mu);
+    const pico_song_t *l = pico_song_list(game, &n);
+    jclass sc = (*env)->FindClass(env, "java/lang/String");
+    jobjectArray arr = (*env)->NewObjectArray(env, n, sc, NULL);
+    for (int i = 0; i < n; i++) {
+        char line[96];
+        snprintf(line, sizeof line, "%02X  %s", l[i].id, l[i].name);
+        jstring s = (*env)->NewStringUTF(env, line);
+        (*env)->SetObjectArrayElement(env, arr, i, s);
+        (*env)->DeleteLocalRef(env, s);
+    }
+    return arr;
 }
 
 JNIEXPORT jstring JNICALL J(picoGame)(JNIEnv *env, jclass c)

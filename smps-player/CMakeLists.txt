@@ -33,7 +33,7 @@ if(WITH_NUKED)
 endif()
 
 add_executable(smps-player
-  src/main.c src/picodrv.c src/player.c src/smps.c src/chips.c src/psg_lite.c src/ymfm_c.cpp
+  src/main.c src/picodrv.c src/pico_songs.c src/player.c src/smps.c src/chips.c src/psg_lite.c src/ymfm_c.cpp
   src/rom.c src/wav.c)
 target_include_directories(smps-player PRIVATE src)
 target_link_libraries(smps-player PRIVATE ymfm ${CMAKE_DL_LIBS})

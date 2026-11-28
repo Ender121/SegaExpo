@@ -165,7 +165,7 @@ public class MainActivity extends Activity {
         adapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1);
         list.setAdapter(adapter);
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            public void onItemClick(AdapterView<?> p, View v, int pos, long id) { playRomSong(pos); }
+            public void onItemClick(AdapterView<?> p, View v, int pos, long id) { if (picoMode) picoPlayIndex(pos); else playRomSong(pos); }
         });
         list.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
             public boolean onItemLongClick(AdapterView<?> p, View v, int pos, long id) { saveSong(pos); return true; }
@@ -278,9 +278,19 @@ public class MainActivity extends Activity {
         currentRom = -1;
         currentBin = null;
         adapter.clear();
-        say("PicoDrive: " + Native.picoGame() + (rc == 1 ? " (juego no reconocido: no sé dónde pedir canciones)" : "")
-                + ". Escribe el ID de la canción (hex) y pulsa «Pedir ID».");
+        for (String s : Native.picoSongs()) adapter.add(s);
+        say("PicoDrive: " + Native.picoGame() + (rc == 1 ? " (juego no reconocido: lista genérica de IDs; prueba cuáles suenan)" : "")
+                + ". Toca una canción de la lista (o escribe un ID hex).");
         startAudio();
+    }
+
+    /** Toca una entrada de la lista escaneada: el ID son los dos primeros caracteres hex. */
+    private void picoPlayIndex(int pos) {
+        String s = adapter.getItem(pos);
+        if (s == null || s.length() < 2) return;
+        int id = Integer.parseInt(s.substring(0, 2), 16);
+        say(Native.picoPlay(id) == 0 ? "Reproduciendo: " + s : "No se pudo pedir (juego sin buzón conocido).");
+        if (paused) startAudio();
     }
 
     private void picoPlay() {

@@ -30,6 +30,8 @@ final class Native {
     static native int picoOpen(String libPath, String romPath, int rate, int bootFrames, int songId);
     static native int picoPlay(int id);
     static native String picoGame();
+    /** Lista de canciones del juego detectado: "XX  Nombre". */
+    static native String[] picoSongs();
     static native void picoClose();
     static native int setDacRom(int id, int offset, int length, int fmt, int hz);
 }

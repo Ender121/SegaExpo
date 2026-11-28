@@ -18,7 +18,7 @@ set(T ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../third_party)   # smps-player/th
 
 add_library(smpsjni SHARED
   smpsjni.c
-  ${S}/picodrv.c ${S}/player.c ${S}/smps.c ${S}/chips.c ${S}/psg_lite.c ${S}/rom.c
+  ${S}/picodrv.c ${S}/pico_songs.c ${S}/player.c ${S}/smps.c ${S}/chips.c ${S}/psg_lite.c ${S}/rom.c
   ${S}/ymfm_c.cpp
   ${T}/ymfm/ymfm_adpcm.cpp ${T}/ymfm/ymfm_ssg.cpp)
 target_include_directories(smpsjni PRIVATE ${S} ${T}/ymfm)

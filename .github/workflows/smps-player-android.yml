@@ -2,6 +2,7 @@ name: smps-player-android
 
 on:
   push:
+   workflow_dispatch:
     branches: [main, master]
     paths: ['smps-player/**', '.github/workflows/smps-player-android.yml']
     tags: ['smps-player-v*']

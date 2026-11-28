@@ -13,12 +13,13 @@ static struct {
     short *snd; int sndcap;
     short *out; int outn, outcap;
     unsigned short *vout;
+    int video, vl, vlines, vc, vcols;          /* video activado y geometria del ultimo cuadro */
 } S;
 
 /* ---- ganchos que PicoDrive espera de la plataforma ---- */
 void lprintf(const char *fmt, ...) { (void)fmt; }
 void emu_video_mode_change(int start_line, int line_count, int start_col, int col_count)
-{ (void)start_line; (void)line_count; (void)start_col; (void)col_count; }
+{ S.vl = start_line; S.vlines = line_count; S.vc = start_col; S.vcols = col_count; }
 void emu_32x_startup(void) { PicoDrawSetOutFormat(PDF_RGB555, 0); }
 
 static void snd_write(int len)
@@ -154,7 +155,7 @@ const unsigned char *spm_m68kram(void) { return PicoMem.ram; }
 int spm_run(short *out, int max_samples)
 {
     S.outn = 0;
-    PicoIn.skipFrame = 1;
+    PicoIn.skipFrame = S.video ? 0 : 1;
     PicoFrame();
     int n = S.outn < max_samples ? S.outn : max_samples;
     if (out && n > 0) memcpy(out, S.out, (size_t)n * 4);
@@ -206,4 +207,101 @@ int spm_play(int id)
 void spm_stop(void)
 {
     if (S.game == SPM_GAME_S2) spm_play(0);
+}
+
+/* ---- video, mando y visor de VRAM (modo emulador) ---- */
+void spm_video(int on) { S.video = on; PicoIn.skipFrame = on ? 0 : 1; }
+void spm_pad(unsigned bits) { PicoIn.pad[0] = (unsigned short)bits; }
+
+static uint32_t md_rgb(unsigned c)            /* CRAM 0000BBB0GGG0RRR0 -> 0xAARRGGBB */
+{
+    unsigned r = (c >> 1) & 7, g = (c >> 5) & 7, b = (c >> 9) & 7;
+    return 0xFF000000u | ((r * 255 / 7) << 16) | ((g * 255 / 7) << 8) | (b * 255 / 7);
+}
+
+int spm_frame(uint32_t *argb, int *w, int *h)
+{
+    if (!S.open || !S.video || !S.vout) return -1;
+    int cols = (Pico.video.reg[12] & 1) ? 320 : 256;
+    int lines = (Pico.video.reg[1] & 8) ? 240 : 224;
+    int l0 = S.vlines == lines ? S.vl : (lines == 240 ? 0 : 8);
+    if (l0 + lines > 240) l0 = 240 - lines;
+    for (int y = 0; y < lines; y++) {
+        const unsigned short *src = S.vout + (size_t)(l0 + y) * 320;
+        for (int x = 0; x < cols; x++) {
+            unsigned c = src[x];              /* RGB565 */
+            unsigned r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+            argb[y * cols + x] = 0xFF000000u | ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+        }
+    }
+    *w = cols; *h = lines;
+    return 0;
+}
+
+/* Dibuja la baldosa 't' de la VRAM (8x8, 4 bpp) en dst (stride px) con la paleta 'pal' (0..3). */
+static void draw_tile(uint32_t *dst, int stride, unsigned t, int pal, int hflip, int vflip)
+{
+    const unsigned short *v = PicoMem.vram;
+    for (int y = 0; y < 8; y++) {
+        int sy = vflip ? 7 - y : y;
+        unsigned a = ((t & 0x7FF) * 16 + sy * 2) & 0x7FFF;
+        uint32_t row = ((uint32_t)v[a] << 16) | v[a + 1];
+        for (int x = 0; x < 8; x++) {
+            int sx = hflip ? 7 - x : x;
+            unsigned ix = (row >> ((7 - sx) * 4)) & 15;
+            dst[y * stride + x] = ix ? md_rgb(PicoMem.cram[(pal & 3) * 16 + ix]) : 0x00000000u;
+        }
+    }
+}
+
+/* Hoja de baldosas: las 2048 baldosas de la VRAM, 64 por fila -> imagen de 512x256 (argb debe tener 512*256). */
+int spm_tiles(uint32_t *argb, int pal)
+{
+    if (!S.open) return -1;
+    for (int i = 0; i < 512 * 256; i++) argb[i] = 0xFF202020u;
+    for (int t = 0; t < 2048; t++) {
+        uint32_t tmp[64];
+        draw_tile(tmp, 8, (unsigned)t, pal, 0, 0);
+        int bx = (t & 63) * 8, by = (t >> 6) * 8;
+        for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++)
+            if (tmp[y * 8 + x]) argb[(by + y) * 512 + bx + x] = tmp[y * 8 + x];
+    }
+    return 0;
+}
+
+/* Sprites cargados (tabla de atributos de sprites, siguiendo la lista enlazada). Cada uno se dibuja en una celda de
+ * 32x32; la rejilla es de 10 columnas x 8 filas (imagen de 320x256, argb debe tener 320*256). info[i*6] = x, y, ancho,
+ * alto (en baldosas), baldosa, paleta. Devuelve el numero de sprites. */
+int spm_sprites(uint32_t *argb, int *info, int max)
+{
+    if (!S.open) return -1;
+    for (int i = 0; i < 320 * 256; i++) argb[i] = 0xFF202020u;
+    int h40 = Pico.video.reg[12] & 1;
+    unsigned sat = ((unsigned)(Pico.video.reg[5] & (h40 ? 0x7E : 0x7F)) << 9) & 0xFFFF;
+    int limit = h40 ? 80 : 64, n = 0, idx = 0;
+    if (max > 80) max = 80;
+    const unsigned char *vb = (const unsigned char *)PicoMem.vram;
+    for (int guard = 0; guard < limit && n < max; guard++) {
+        /* la VRAM esta guardada como palabras de 16 bits (valor de la palabra tal cual la escribio la CPU) */
+        const unsigned short *w = PicoMem.vram + ((sat + (unsigned)idx * 8) >> 1);
+        int y = w[0] & 0x3FF, hs = ((w[1] >> 10) & 3) + 1, vs = ((w[1] >> 8) & 3) + 1, link = w[1] & 0x7F;
+        unsigned attr = w[2];
+        int x = w[3] & 0x1FF;
+        int pal = (attr >> 13) & 3, vf = (attr >> 12) & 1, hf = (attr >> 11) & 1;
+        unsigned tile = attr & 0x7FF;
+        uint32_t *cell = argb + (n / 10) * 32 * 320 + (n % 10) * 32;
+        for (int cx = 0; cx < hs; cx++) for (int cy = 0; cy < vs; cy++) {
+            int tx = hf ? hs - 1 - cx : cx, ty = vf ? vs - 1 - cy : cy;
+            uint32_t tmp[64];
+            draw_tile(tmp, 8, tile + (unsigned)(tx * vs + ty), pal, hf, vf);
+            for (int yy = 0; yy < 8; yy++) for (int xx = 0; xx < 8; xx++)
+                if (tmp[yy * 8 + xx]) cell[(cy * 8 + yy) * 320 + cx * 8 + xx] = tmp[yy * 8 + xx];
+        }
+        if (info) { info[n*6] = x - 128; info[n*6+1] = y - 128; info[n*6+2] = hs; info[n*6+3] = vs; info[n*6+4] = (int)tile; info[n*6+5] = pal; }
+        n++;
+        if (!link) break;
+        idx = link;
+    }
+    (void)vb;
+    return n;
 }

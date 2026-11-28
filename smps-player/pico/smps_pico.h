@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define SMPSPICO_API_VERSION 1
+#define SMPSPICO_API_VERSION 2
 
 /* Juegos con buzon conocido (se detectan por la cabecera de la ROM; spm_set_game fuerza uno). */
 enum { SPM_GAME_UNKNOWN = 0, SPM_GAME_S1, SPM_GAME_S2, SPM_GAME_S3, SPM_GAME_SK, SPM_GAME_S3D, SPM_GAME_CUSTOM };
@@ -36,6 +36,13 @@ double spm_fps(void);
 /* Acceso de depuracion: lectura de la RAM del Z80 (8 KB) y del 68k (64 KB). */
 const unsigned char *spm_z80ram(void);
 const unsigned char *spm_m68kram(void);
+
+/* Modo emulador: video ARGB, mando (bits MXYZ SACB RLDU, 1 = pulsado) y visor de VRAM. */
+void  spm_video(int on);
+void  spm_pad(unsigned bits);
+int   spm_frame(unsigned *argb, int *w, int *h);          /* argb: 320*240; copia el ultimo cuadro */
+int   spm_tiles(unsigned *argb, int pal);                 /* 512x256: las 2048 baldosas de la VRAM */
+int   spm_sprites(unsigned *argb, int *info, int max);    /* 320x256 + info[6*n]; devuelve cuantos */
 
 #ifdef __cplusplus
 }

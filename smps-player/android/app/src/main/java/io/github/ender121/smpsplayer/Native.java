@@ -30,6 +30,11 @@ final class Native {
     static native int picoOpen(String libPath, String romPath, int rate, int bootFrames, int songId);
     static native int picoPlay(int id);
     static native String picoGame();
+    /** Modo emulador (picoOpen con bootFrames < 0): mando (bits MXYZ SACB RLDU), cuadro ARGB (ancho<<16|alto) y visor de VRAM. */
+    static native void picoPad(int bits);
+    static native int picoFrame(int[] argb);
+    static native int picoTiles(int[] argb, int pal);
+    static native int picoSprites(int[] argb, int[] info);
     /** Lista de canciones del juego detectado: "XX  Nombre". */
     static native String[] picoSongs();
     static native void picoClose();

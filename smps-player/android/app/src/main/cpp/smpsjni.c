@@ -157,7 +157,7 @@ JNIEXPORT jint JNICALL J(picoOpen)(JNIEnv *env, jclass c, jstring lib, jstring r
     if (picodrv_load(&PD, l, err, sizeof err)) rc = -2;           /* biblioteca no incluida */
     else if (PD.open(r, rate)) { picodrv_unload(&PD); rc = -1; }  /* ROM no valida */
     else {
-        PD.boot(boot);
+        if (boot >= 0) PD.boot(boot); else PD.video(1);   /* boot < 0: modo emulador (video, sin congelar el 68000) */
         if (songId >= 0) PD.play(songId);
         pico_on = 1; pico_n = pico_pos = 0;
         rc = PD.game() + 1;                                       /* 1 = juego no reconocido */
@@ -176,6 +176,64 @@ JNIEXPORT jint JNICALL J(picoPlay)(JNIEnv *env, jclass c, jint id)
     if (pico_on) rc = PD.play(id);
     pthread_mutex_unlock(&mu);
     return rc;
+}
+
+/* ---- modo emulador: video, mando y visor de VRAM ---- */
+static unsigned vid_buf[320 * 240];
+static unsigned tile_buf[512 * 256], spr_buf[320 * 256];
+static int spr_info[80 * 6];
+
+JNIEXPORT void JNICALL J(picoPad)(JNIEnv *env, jclass c, jint bits)
+{
+    (void)env; (void)c;
+    pthread_mutex_lock(&mu);
+    if (pico_on) PD.pad((unsigned)bits);
+    pthread_mutex_unlock(&mu);
+}
+
+/* Copia el ultimo cuadro (ARGB) a out (320*240 ints). Devuelve ancho<<16|alto, o -1. */
+JNIEXPORT jint JNICALL J(picoFrame)(JNIEnv *env, jclass c, jintArray out)
+{
+    (void)c;
+    int w = 0, h = 0, rc = -1;
+    pthread_mutex_lock(&mu);
+    if (pico_on && PD.frame(vid_buf, &w, &h) == 0) {
+        (*env)->SetIntArrayRegion(env, out, 0, w * h, (const jint *)vid_buf);
+        rc = (w << 16) | h;
+    }
+    pthread_mutex_unlock(&mu);
+    return rc;
+}
+
+/* Hoja de baldosas de la VRAM (512x256) con la paleta pal. */
+JNIEXPORT jint JNICALL J(picoTiles)(JNIEnv *env, jclass c, jintArray out, jint pal)
+{
+    (void)c;
+    int rc = -1;
+    pthread_mutex_lock(&mu);
+    if (pico_on && PD.tiles(tile_buf, pal) == 0) {
+        (*env)->SetIntArrayRegion(env, out, 0, 512 * 256, (const jint *)tile_buf);
+        rc = 0;
+    }
+    pthread_mutex_unlock(&mu);
+    return rc;
+}
+
+/* Sprites cargados: imagen 320x256 (rejilla de 10x8 celdas de 32x32) + info (6 ints por sprite). Devuelve cuantos. */
+JNIEXPORT jint JNICALL J(picoSprites)(JNIEnv *env, jclass c, jintArray out, jintArray info)
+{
+    (void)c;
+    int n = -1;
+    pthread_mutex_lock(&mu);
+    if (pico_on) {
+        n = PD.sprites(spr_buf, spr_info, 80);
+        if (n >= 0) {
+            (*env)->SetIntArrayRegion(env, out, 0, 320 * 256, (const jint *)spr_buf);
+            (*env)->SetIntArrayRegion(env, info, 0, 80 * 6, (const jint *)spr_info);
+        }
+    }
+    pthread_mutex_unlock(&mu);
+    return n;
 }
 
 /* Lista de canciones del juego detectado: "XX  Nombre" (XX = ID hex que se pide al driver). */

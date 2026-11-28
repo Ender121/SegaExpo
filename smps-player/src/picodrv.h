@@ -16,6 +16,11 @@ typedef struct {
     void (*stop)(void);
     int  (*run)(short *out, int max_samples);
     double (*fps)(void);
+    void (*video)(int on);
+    void (*pad)(unsigned bits);
+    int  (*frame)(unsigned *argb, int *w, int *h);
+    int  (*tiles)(unsigned *argb, int pal);
+    int  (*sprites)(unsigned *argb, int *info, int max);
 } picodrv_t;
 
 /* Busca la biblioteca (ruta dada, $SMPS_PICO_LIB, junto al ejecutable, o la del sistema). 0 = ok. */

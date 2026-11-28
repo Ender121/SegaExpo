@@ -37,7 +37,8 @@ int picodrv_load(picodrv_t *p, const char *path, char *err, int errlen)
     SYM(open, "spm_open"); SYM(close, "spm_close"); SYM(rate, "spm_rate"); SYM(game, "spm_game");
     SYM(game_name, "spm_game_name"); SYM(set_game, "spm_set_game"); SYM(set_mailbox, "spm_set_mailbox");
     SYM(boot, "spm_boot"); SYM(play, "spm_play"); SYM(stop, "spm_stop"); SYM(run, "spm_run"); SYM(fps, "spm_fps");
-    if (p->api_version() != 1) { snprintf(err, errlen, "version de API incompatible"); picodrv_unload(p); return -1; }
+    SYM(video, "spm_video"); SYM(pad, "spm_pad"); SYM(frame, "spm_frame"); SYM(tiles, "spm_tiles"); SYM(sprites, "spm_sprites");
+    if (p->api_version() != 2) { snprintf(err, errlen, "version de API incompatible"); picodrv_unload(p); return -1; }
     return 0;
 }
 

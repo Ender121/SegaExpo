@@ -38,6 +38,10 @@ static void usage(void)
 "  --dac N=ARCHIVO      muestra DAC 81..87 desde WAV o PCM crudo de 8 bits sin signo (13 kHz)\n"
 "  --dac-rom N=OFF:LEN:pcm|dpcm:HZ   muestra DAC leida de la ROM (OFF en hex)\n"
 "  --assert-sound       sale con error si el resultado es silencio (para pruebas)\n"
+"  --format auto|68k|z80   formato SMPS (por defecto se detecta; Z80 = Sonic 2/3)\n"
+"  --z80-base HEX       direccion Z80 de los punteros del primer byte (por defecto se deduce)\n"
+"  --exact              motor Nuked ciclo a ciclo (mas fiel al chip, ~8x mas lento)\n"
+"  --fast               motor rapido (ymfm + PSG ligera), por defecto\n"
 "  --stats              muestra picos por canal al final\n");
 }
 
@@ -76,7 +80,7 @@ static int extract(rom_t *R, const char *dir)
     for (int i = 0; i < R->nsongs; i++) {
         rom_song_t *s = &R->songs[i];
         if (s->id >= 0) snprintf(path, sizeof path, "%s/ID%02X.bin", dir, s->id);
-        else snprintf(path, sizeof path, "%s/song_%06X.bin", dir, s->addr);
+        else snprintf(path, sizeof path, "%s/%s_%06X.bin", dir, s->fmt == SMPS_Z80 ? "z80song" : "song", s->addr);
         FILE *f = fopen(path, "wb");
         if (!f) { perror(path); return -1; }
         fwrite(R->data + s->addr, 1, s->len, f);
@@ -110,7 +114,7 @@ static int extract(rom_t *R, const char *dir)
 int main(int argc, char **argv)
 {
     const char *bin = NULL, *rompath = NULL, *wavout = NULL, *extdir = NULL;
-    int song = -1, list = 0, rate = 48000, fps = 60, filter = 0, assert_sound = 0, stats = 0;
+    int fmt = -1, zbase = -1, exact = 0, song = -1, list = 0, rate = 48000, fps = 60, filter = 0, assert_sound = 0, stats = 0;
     double seconds = -1, volume = 0.7, psg_gain = 1.0;
     unsigned ymm = 0, psgm = 0;
     dacopt_t dacs[16];
@@ -134,6 +138,13 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--mute")) { if (parse_mute(NEXT, &ymm, &psgm)) return 2; }
         else if (!strcmp(a, "--assert-sound")) assert_sound = 1;
         else if (!strcmp(a, "--stats")) stats = 1;
+        else if (!strcmp(a, "--format")) {
+            const char *v = NEXT;
+            fmt = !strcmp(v, "z80") ? SMPS_Z80 : !strcmp(v, "68k") ? SMPS_68K : -1;
+        }
+        else if (!strcmp(a, "--z80-base")) zbase = (int)strtol(NEXT, NULL, 16);
+        else if (!strcmp(a, "--exact")) exact = 1;
+        else if (!strcmp(a, "--fast")) exact = 0;
         else if (!strcmp(a, "--dac") || !strcmp(a, "--dac-rom")) {
             char *v = NEXT;
             if (ndac >= 16 || !strchr(v, '=')) { fprintf(stderr, "uso: %s N=...\n", a); return 2; }
@@ -159,7 +170,7 @@ int main(int argc, char **argv)
                 for (int i = 0; i < R.nsongs; i++) {
                     rom_song_t *s = &R.songs[i];
                     if (s->id >= 0) printf("  ID%02X", s->id); else printf("  ----");
-                    printf("  0x%06X  %5d B  %d FM/DAC %d PSG  tempo %d /%d\n", s->addr, s->len, s->nfm, s->npsg, s->tempo, s->div);
+                    printf("  0x%06X  %5d B  %d FM/DAC %d PSG  tempo %d /%d%s\n", s->addr, s->len, s->nfm, s->npsg, s->tempo, s->div, s->fmt == SMPS_Z80 ? "  [Z80]" : "");
                 }
                 for (int i = 0; i < R.npcm; i++) printf("  PCM? 0x%06X  %d B\n", R.pcm[i].off, R.pcm[i].len);
             }
@@ -173,13 +184,15 @@ int main(int argc, char **argv)
     if (bin) data = file_read(bin, &dlen);
     else if (have_rom && song >= 0) {
         for (int i = 0; i < R.nsongs; i++) if (R.songs[i].id == song) {
-            dlen = R.songs[i].len; data = malloc(dlen); memcpy(data, R.data + R.songs[i].addr, dlen); break;
+            dlen = R.songs[i].len; data = malloc(dlen); memcpy(data, R.data + R.songs[i].addr, dlen);
+            fmt = R.songs[i].fmt; zbase = R.songs[i].base; break;
         }
     }
     if (!data) { fprintf(stderr, "no se encontro la cancion (usa --list para ver los IDs)\n"); return 1; }
 
     player_t *P = malloc(sizeof *P);
-    player_init(P, rate, fps);
+    player_init(P, rate, fps, exact ? CHIPS_EXACT : CHIPS_FAST);
+    if (exact && chips_engine(P->chips) != CHIPS_EXACT) fprintf(stderr, "Aviso: este binario no incluye el motor exacto; se usa el rapido.\n");
     P->filter = filter; P->ym_mute = ymm; P->psg_mute = psgm;
     for (int i = 0; i < ndac; i++) {
         if (dacs[i].mode == 0) {
@@ -201,7 +214,7 @@ int main(int argc, char **argv)
             player_set_sample(P, dacs[i].id, d, n, hz);
         }
     }
-    if (player_load_song(P, data, dlen, have_rom ? R.envs : NULL, have_rom ? R.nenvs : 0)) {
+    if (player_load_song(P, data, dlen, have_rom ? R.envs : NULL, have_rom ? R.nenvs : 0, fmt, zbase)) {
         fprintf(stderr, "cabecera SMPS 68k invalida\n"); return 1;
     }
     /* volume 0.7 = ganancia base de la version web */

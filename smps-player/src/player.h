@@ -14,10 +14,12 @@ typedef struct {
     int loaded;
 } player_t;
 
-void player_init(player_t *p, int sr, int fps);
+/* engine: CHIPS_FAST o CHIPS_EXACT; si no esta disponible cae en CHIPS_FAST. */
+void player_init(player_t *p, int sr, int fps, int engine);
 void player_default_samples(player_t *p);
 int player_set_sample(player_t *p, int id, int8_t *data, int len, double rate); /* toma posesión */
-int player_load_song(player_t *p, const uint8_t *d, int len, const psg_env_t *env, int nenv);
+/* fmt: -1 = detectar, SMPS_68K o SMPS_Z80. base: direccion Z80 (-1 = deducirla). Devuelve 0 si ok. */
+int player_load_song(player_t *p, const uint8_t *d, int len, const psg_env_t *env, int nenv, int fmt, int base);
 void player_render(player_t *p, float *out, int frames);   /* estéreo entrelazado */
 void player_free(player_t *p);
 

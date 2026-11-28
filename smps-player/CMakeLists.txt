@@ -1,31 +1,55 @@
 cmake_minimum_required(VERSION 3.14)
-project(smps-player VERSION 1.0.0 LANGUAGES C)
+project(smps-player VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
 option(WITH_SDL2 "Salida de audio en vivo con SDL2" ON)
+option(WITH_NUKED "Incluir el motor exacto Nuked (ciclo a ciclo, mas lento)" ON)
 
-add_library(nuked STATIC
-  third_party/nuked-opn2/ym3438.c
-  third_party/nuked-psg/ympsg.c)
-target_include_directories(nuked PUBLIC third_party/nuked-opn2 third_party/nuked-psg)
+# --- ymfm (motor rapido, BSD-3-Clause) ---
+add_library(ymfm STATIC
+  third_party/ymfm/ymfm_adpcm.cpp
+  third_party/ymfm/ymfm_ssg.cpp)
+target_include_directories(ymfm PUBLIC third_party/ymfm)
 if(NOT MSVC)
-  target_compile_options(nuked PRIVATE -O2)
+  target_compile_options(ymfm PRIVATE -O2 -ffunction-sections -fdata-sections)
+endif()
+
+# --- Nuked (motor exacto) ---
+if(WITH_NUKED)
+  add_library(nuked STATIC
+    third_party/nuked-opn2/ym3438.c
+    third_party/nuked-psg/ympsg.c)
+  target_include_directories(nuked PUBLIC third_party/nuked-opn2 third_party/nuked-psg)
+  if(NOT MSVC)
+    target_compile_options(nuked PRIVATE -O2)
+  endif()
 endif()
 
 add_executable(smps-player
-  src/main.c src/player.c src/smps.c src/chips.c src/rom.c src/wav.c)
-target_link_libraries(smps-player PRIVATE nuked)
+  src/main.c src/player.c src/smps.c src/chips.c src/psg_lite.c src/ymfm_c.cpp
+  src/rom.c src/wav.c)
+target_include_directories(smps-player PRIVATE src)
+target_link_libraries(smps-player PRIVATE ymfm)
+if(WITH_NUKED)
+  target_link_libraries(smps-player PRIVATE nuked)
+  target_compile_definitions(smps-player PRIVATE WITH_NUKED)
+endif()
 target_compile_definitions(smps-player PRIVATE SMPS_VERSION="${PROJECT_VERSION}")
 if(NOT WIN32)
   target_link_libraries(smps-player PRIVATE m)
 endif()
 if(NOT MSVC)
-  target_compile_options(smps-player PRIVATE -Wall -Wextra)
+  target_compile_options(smps-player PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra> -ffunction-sections -fdata-sections)
+  if(NOT APPLE)
+    target_link_options(smps-player PRIVATE -Wl,--gc-sections)
+  endif()
 endif()
 
 if(WITH_SDL2)
@@ -56,4 +80,19 @@ add_test(NAME render-wav
     -DSRC=${CMAKE_SOURCE_DIR}/tests/beep.bin
     -DOUT=${CMAKE_BINARY_DIR}/test-beep.wav
     -P ${CMAKE_SOURCE_DIR}/tests/run_render.cmake)
+add_test(NAME render-wav-z80
+  COMMAND ${CMAKE_COMMAND}
+    -DEXE=$<TARGET_FILE:smps-player>
+    -DSRC=${CMAKE_SOURCE_DIR}/tests/beep_z80.bin
+    -DOUT=${CMAKE_BINARY_DIR}/test-beep-z80.wav
+    -P ${CMAKE_SOURCE_DIR}/tests/run_render.cmake)
+if(WITH_NUKED)
+  add_test(NAME render-wav-exact
+    COMMAND ${CMAKE_COMMAND}
+      -DEXE=$<TARGET_FILE:smps-player>
+      -DSRC=${CMAKE_SOURCE_DIR}/tests/beep.bin
+      -DOUT=${CMAKE_BINARY_DIR}/test-beep-exact.wav
+      -DEXTRA=--exact
+      -P ${CMAKE_SOURCE_DIR}/tests/run_render.cmake)
+endif()
 install(TARGETS smps-player RUNTIME DESTINATION bin)

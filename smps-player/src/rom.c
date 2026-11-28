@@ -80,7 +80,7 @@ static int check_song(const uint8_t *r, int len, int a, rom_song_t *o)
         if (r[a + ptrs[i]] != 0xF2) real = 1;
     }
     if (!real) return 0;
-    o->addr = a; o->nfm = nfm; o->npsg = npsg; o->div = div; o->tempo = tempo; o->vptr = v; o->id = -1;
+    o->fmt = SMPS_68K; o->base = 0; o->addr = a; o->nfm = nfm; o->npsg = npsg; o->div = div; o->tempo = tempo; o->vptr = v; o->id = -1;
     return 1;
 }
 
@@ -125,6 +125,48 @@ static int env_at(const uint8_t *r, int len, unsigned p, psg_env_t *e)
         n++;
     }
     return 0;
+}
+
+/* Canciones SMPS Z80 (Sonic 2/3): punteros little-endian absolutos dentro de la ventana de banco (>= 0x8000). */
+static int in_68k_song(const rom_t *R, int a)
+{
+    for (int i = 0; i < R->nsongs; i++)
+        if (R->songs[i].fmt == SMPS_68K && a >= R->songs[i].addr && a < R->songs[i].addr + R->songs[i].len) return 1;
+    return 0;
+}
+
+static void scan_songs_z80(rom_t *R)
+{
+    const uint8_t *r = R->data;
+    int cap = R->nsongs + 64;
+    R->songs = realloc(R->songs, cap * sizeof *R->songs);
+    for (int a = 0; a + 12 <= R->len; a++) {
+        const uint8_t *d = r + a;
+        if (d[2] < 1 || d[2] > 7 || d[3] > 3 || d[4] < 1 || d[4] > 16 || !d[5]) continue;
+        int lim = R->len - a < 0x8000 ? R->len - a : 0x8000;
+        int nfm, npsg, div, tempo;
+        int base = 0x8000 + (a & 0x7FFF);   /* ventana de banco del Z80: direccion ROM -> direccion Z80 */
+        if (!smps_z80_try(d, lim, base, &nfm, &npsg, &div, &tempo)) continue;
+        int hdr = 6 + 4 * nfm + 6 * npsg;
+        if (in_68k_song(R, a)) continue;
+        int vptr = (d[0] | (d[1] << 8)) - base;
+        if (R->nsongs == cap) { cap *= 2; R->songs = realloc(R->songs, cap * sizeof *R->songs); }
+        rom_song_t *s = &R->songs[R->nsongs++];
+        s->addr = a; s->id = -1; s->nfm = nfm; s->npsg = npsg; s->div = div; s->tempo = tempo;
+        s->vptr = vptr; s->fmt = SMPS_Z80; s->base = base;
+        s->len = vptr + 25 * 20 < lim ? vptr + 25 * 20 : lim;
+        a += hdr - 1;
+    }
+    /* orden por direccion y longitud acotada por la siguiente cancion */
+    for (int i = 1; i < R->nsongs; i++) {
+        rom_song_t k = R->songs[i];
+        int j = i - 1;
+        while (j >= 0 && R->songs[j].addr > k.addr) { R->songs[j + 1] = R->songs[j]; j--; }
+        R->songs[j + 1] = k;
+    }
+    for (int i = 0; i + 1 < R->nsongs; i++)
+        if (R->songs[i].fmt == SMPS_Z80 && R->songs[i].addr + R->songs[i].len > R->songs[i + 1].addr)
+            R->songs[i].len = R->songs[i + 1].addr - R->songs[i].addr;
 }
 
 static void scan_envs(rom_t *R)
@@ -224,6 +266,7 @@ int rom_load_buf(rom_t *R, uint8_t *u, int len)
     R->len = len;
     scan_songs(R);
     assign_ids(R);
+    scan_songs_z80(R);
     scan_envs(R);
     scan_pcm(R);
     return 0;

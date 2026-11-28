@@ -1,4 +1,4 @@
-execute_process(COMMAND ${EXE} ${SRC} --wav ${OUT} --seconds 4 --assert-sound
+execute_process(COMMAND ${EXE} ${SRC} ${EXTRA} --wav ${OUT} --seconds 4 --assert-sound
                 RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
 message(STATUS "${out}${err}")
 if(NOT rc EQUAL 0)

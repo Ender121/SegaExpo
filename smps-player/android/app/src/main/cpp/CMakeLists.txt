@@ -1,24 +1,32 @@
 cmake_minimum_required(VERSION 3.18)
-project(smpsjni C)
+project(smpsjni C CXX)
 
 set(CMAKE_C_STANDARD 99)
-# El emulador a nivel de ciclo es pesado: siempre optimizado, también en depuración.
+set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Siempre optimizado (también en depuración): el audio en tiempo real lo necesita.
 set(CMAKE_C_FLAGS_DEBUG "-O2")
-set(CMAKE_C_FLAGS_RELEASE "-O2 -DNDEBUG")
+set(CMAKE_C_FLAGS_RELEASE "-O3 -DNDEBUG")
+set(CMAKE_CXX_FLAGS_DEBUG "-O2")
+set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -fno-exceptions -fno-rtti")
 
-set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../..)   # carpeta android/ (el código común está en ../src y ../third_party)
+# Motor exacto Nuked (opcional; el motor por defecto es ymfm). -DWITH_NUKED=OFF lo quita.
+option(WITH_NUKED "Incluir el motor exacto Nuked" ON)
+
+set(S ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../src)           # smps-player/src
+set(T ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../third_party)   # smps-player/third_party
 
 add_library(smpsjni SHARED
   smpsjni.c
-  ${ROOT}/../src/player.c
-  ${ROOT}/../src/smps.c
-  ${ROOT}/../src/chips.c
-  ${ROOT}/../src/rom.c
-  ${ROOT}/../third_party/nuked-opn2/ym3438.c
-  ${ROOT}/../third_party/nuked-psg/ympsg.c)
-target_include_directories(smpsjni PRIVATE
-  ${ROOT}/../src
-  ${ROOT}/../third_party/nuked-opn2
-  ${ROOT}/../third_party/nuked-psg)
+  ${S}/player.c ${S}/smps.c ${S}/chips.c ${S}/psg_lite.c ${S}/rom.c
+  ${S}/ymfm_c.cpp
+  ${T}/ymfm/ymfm_adpcm.cpp ${T}/ymfm/ymfm_ssg.cpp)
+target_include_directories(smpsjni PRIVATE ${S} ${T}/ymfm)
+if(WITH_NUKED)
+  target_sources(smpsjni PRIVATE ${T}/nuked-opn2/ym3438.c ${T}/nuked-psg/ympsg.c)
+  target_include_directories(smpsjni PRIVATE ${T}/nuked-opn2 ${T}/nuked-psg)
+  target_compile_definitions(smpsjni PRIVATE WITH_NUKED)
+endif()
+target_compile_options(smpsjni PRIVATE -ffunction-sections -fdata-sections)
 target_link_libraries(smpsjni PRIVATE m log)
-target_link_options(smpsjni PRIVATE -Wl,-z,max-page-size=16384)
+target_link_options(smpsjni PRIVATE -Wl,-z,max-page-size=16384 -Wl,--gc-sections)

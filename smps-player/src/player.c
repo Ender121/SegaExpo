@@ -5,10 +5,11 @@
 
 #define TAU 6.283185307179586
 
-void player_init(player_t *p, int sr, int fps)
+void player_init(player_t *p, int sr, int fps, int engine)
 {
     memset(p, 0, sizeof *p);
-    p->chips = chips_new();
+    p->chips = chips_new(engine);
+    if (!p->chips) p->chips = chips_new(CHIPS_FAST);
     p->sr = sr; p->fps = fps;
     player_default_samples(p);
 }
@@ -66,13 +67,15 @@ void player_default_samples(player_t *p)
     for (int id = 0x83; id <= 0x87; id++) { a = synth(.38, 16000, &n, s_tom, id); player_set_sample(p, id, a, n, 16000); }
 }
 
-int player_load_song(player_t *p, const uint8_t *d, int len, const psg_env_t *env, int nenv)
+int player_load_song(player_t *p, const uint8_t *d, int len, const psg_env_t *env, int nenv, int fmt, int base)
 {
+    if (fmt < 0) { if (!smps_detect(d, len, &fmt, &base)) { p->loaded = 0; return -1; } }
+    if (fmt == SMPS_Z80) { env = NULL; nenv = 0; }   /* las envolventes de ROM de 68k no valen para el driver Z80 */
     chips_reset(p->chips);
     chips_set_mute(p->chips, p->ym_mute, p->psg_mute);
     p->frame_acc = p->c_acc = 0;
     memset(p->hp, 0, sizeof p->hp); memset(p->xl, 0, sizeof p->xl); memset(p->lp, 0, sizeof p->lp);
-    p->loaded = smps_init(&p->smps, d, len, p->chips, p->samples, env, nenv) == 0;
+    p->loaded = smps_init(&p->smps, d, len, p->chips, p->samples, env, nenv, fmt, base) == 0;
     return p->loaded ? 0 : -1;
 }
 

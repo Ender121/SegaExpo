@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include "smps.h"
 
-typedef struct { int addr, len, id, nfm, npsg, div, tempo, vptr; } rom_song_t;
+typedef struct { int addr, len, id, nfm, npsg, div, tempo, vptr, fmt, base; } rom_song_t;   /* fmt: SMPS_68K / SMPS_Z80 */
 typedef struct { int off, len; } rom_pcm_t;
 
 typedef struct {

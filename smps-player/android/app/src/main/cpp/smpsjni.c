@@ -21,17 +21,17 @@ JNIEXPORT void JNICALL J(init)(JNIEnv *env, jclass c, jint sr)
 {
     (void)env; (void)c;
     pthread_mutex_lock(&mu);
-    if (!P) { P = malloc(sizeof *P); player_init(P, sr, 60); }
+    if (!P) { P = malloc(sizeof *P); player_init(P, sr, 60, CHIPS_FAST); }
     else P->sr = sr;
     pthread_mutex_unlock(&mu);
 }
 
-static int load_locked(const uint8_t *d, int len, int use_rom_env)
+static int load_locked(const uint8_t *d, int len, int use_rom_env, int fmt, int base)
 {
     uint8_t *copy = malloc(len ? len : 1);
     if (!copy) return -1;
     memcpy(copy, d, len);
-    if (player_load_song(P, copy, len, use_rom_env && have_rom ? R.envs : NULL, use_rom_env && have_rom ? R.nenvs : 0)) {
+    if (player_load_song(P, copy, len, use_rom_env && have_rom ? R.envs : NULL, use_rom_env && have_rom ? R.nenvs : 0, fmt, base)) {
         free(copy);
         return -1;
     }
@@ -47,7 +47,7 @@ JNIEXPORT jint JNICALL J(loadSong)(JNIEnv *env, jclass c, jbyteArray arr)
     jbyte *b = (*env)->GetByteArrayElements(env, arr, NULL);
     if (!b) return -1;
     pthread_mutex_lock(&mu);
-    int rc = P ? load_locked((const uint8_t *)b, n, 0) : -1;
+    int rc = P ? load_locked((const uint8_t *)b, n, 0, -1, -1) : -1;
     pthread_mutex_unlock(&mu);
     (*env)->ReleaseByteArrayElements(env, arr, b, JNI_ABORT);
     return rc;
@@ -110,7 +110,7 @@ JNIEXPORT jint JNICALL J(playRomSong)(JNIEnv *env, jclass c, jint idx)
     int rc = -1;
     pthread_mutex_lock(&mu);
     if (P && have_rom && idx >= 0 && idx < R.nsongs)
-        rc = load_locked(R.data + R.songs[idx].addr, R.songs[idx].len, 1);
+        rc = load_locked(R.data + R.songs[idx].addr, R.songs[idx].len, 1, R.songs[idx].fmt, R.songs[idx].base);
     pthread_mutex_unlock(&mu);
     return rc;
 }

@@ -1,8 +1,24 @@
 # smps-player
 
-Reproductor y extractor de música **SMPS 68k** (la variante de Sonic the Hedgehog 1 de Mega Drive) en C99.
-El driver corre cuadro a cuadro como en la consola y el sonido sale de **Nuked-OPN2** (YM2612, a nivel de ciclo)
-y **Nuked-PSG** (SN76489), con efecto escalera del DAC incluido.
+Reproductor de música **SMPS** de Mega Drive en C99. Soporta canciones **SMPS 68k** (Sonic 1) y **SMPS Z80**
+(Sonic 2: punteros little-endian, tempo por acumulador, tabla de flags del Z80) sin emular la CPU Z80: el driver
+está portado a C.
+
+## Motores de sonido
+
+- **Rápido (por defecto)**: [ymfm](https://github.com/aaronsgiles/ymfm) para el YM2612 + un SN76489 propio y ligero.
+  No es exacto a nivel de ciclo, pero suena muy parecido y es ~10x más rápido (≈100x tiempo real en un PC; apto
+  para móviles modestos).
+- **Exacto** (`--exact`): Nuked-OPN2 / Nuked-PSG, ciclo a ciclo y más pesado. Se puede quitar con `-DWITH_NUKED=OFF`.
+
+## Formato
+
+`--format auto|68k|z80` (por defecto `auto`) y `--z80-base HEX` para un .bin suelto de Z80 con base distinta
+(se prueba 0x1380, la de Sonic 2 descomprimido, y se deduce de los punteros). Con ROM, el escáner busca
+canciones 68k y Z80 (`[Z80]` en la lista) y usa la ventana de banco 0x8000.
+
+Limitaciones del Z80: solo el driver de Sonic 2; no está soportada la variante de S3K ni las canciones
+comprimidas con Saxman (descomprímelas antes). El DAC de ROM usa las muestras de la ROM igual que en 68k.
 
 ## Compilar
 
@@ -55,6 +71,6 @@ El workflow `smps-player-android.yml` lo compila y publica `smps-player-android.
 
 ## Licencias
 
-Nuked-OPN2 es LGPL-2.1+ y Nuked-PSG es GPL-2.0+ (Nuke.YKT). Como se enlazan juntos, el conjunto se distribuye
+ymfm es BSD-3-Clause (Aaron Giles). Nuked-OPN2 es LGPL-2.1+ y Nuked-PSG es GPL-2.0+ (Nuke.YKT). Como se enlazan juntos, el conjunto se distribuye
 bajo **GPL-2.0-or-later** (ver `COPYING`). Los textos originales están en `third_party/*/LICENSE`.
 `tests/beep.bin` es una canción de prueba propia, no contiene datos de ningún juego.

@@ -1,51 +1,107 @@
 #include "chips.h"
 #include <stdlib.h>
 #include <string.h>
+#include "psg_lite.h"
+#include "ymfm_c.h"
+#ifdef WITH_NUKED
 #include "ym3438.h"
 #include "ympsg.h"
-
 extern unsigned ym_mute_mask; /* parche local en ym3438.c */
+#endif
 
 #define YQ_N 16384
 #define PQ_N 2048
+#define BLOCK 512
+
+/* Ganancias que igualan el nivel de ambos motores (calibrado con el mismo tema en los dos). */
+#define FAST_YM_GAIN_MUL 0.16
+#define FAST_PSG_MUL 0.88
 
 struct chips {
+    int engine;
+    double ym_gain, psg_gain;
+    unsigned ym_mute, psg_mute;
+    /* DAC por hardware */
+    const int8_t *dac;
+    int dac_len, dac_idx;
+    double dac_pos, dac_step;
+    int peak[6];
+    double psg_acc;
+    /* rapido */
+    ymw_t *yw;
+    psg_lite_t pl;
+    /* exacto */
+#ifdef WITH_NUKED
     ym3438_t ym;
     ympsg_t psg;
     struct { uint8_t port, val; } yq[YQ_N];
     unsigned yqh, yqt, ywait;
     uint8_t pq[PQ_N];
     unsigned pqh, pqt, psg_clk;
-    const int8_t *dac;
-    int dac_len, dac_idx, dac_val;
-    double dac_pos, dac_step;
-    double psg_acc, ym_gain, psg_gain;
-    int peak[6];
+#endif
 };
 
-chips_t *chips_new(void)
+int chips_exact_available(void)
 {
+#ifdef WITH_NUKED
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+chips_t *chips_new(int engine)
+{
+#ifndef WITH_NUKED
+    if (engine == CHIPS_EXACT) return NULL;
+#endif
     chips_t *c = calloc(1, sizeof *c);
-    if (c) chips_reset(c);
+    if (!c) return NULL;
+    c->engine = engine;
+    if (engine == CHIPS_FAST) {
+        c->yw = ymw_new();
+        if (!c->yw) { free(c); return NULL; }
+    }
+    chips_reset(c);
     return c;
 }
 
-void chips_free(chips_t *c) { free(c); }
+void chips_free(chips_t *c)
+{
+    if (!c) return;
+    if (c->yw) ymw_free(c->yw);
+    free(c);
+}
+
+int chips_engine(const chips_t *c) { return c->engine; }
 
 void chips_reset(chips_t *c)
 {
     double yg = c->ym_gain > 0 ? c->ym_gain : 6.0, pg = c->psg_gain > 0 ? c->psg_gain : 1.0;
-    memset(c, 0, sizeof *c);
-    OPN2_Reset(&c->ym);
-    OPN2_SetChipType(ym3438_mode_ym2612); /* YM2612 real, con efecto escalera del DAC */
-    YMPSG_Init(&c->psg);
-    c->dac_idx = -1;
-    c->ym_gain = yg;
-    c->psg_gain = pg;
-    ym_mute_mask = 0;
-    YMPSG_SetMute(&c->psg, 0);
+    unsigned ym_m = c->ym_mute, psg_m = c->psg_mute;
+    c->dac = NULL; c->dac_len = 0; c->dac_idx = -1; c->dac_pos = 0; c->psg_acc = 0;
+    memset(c->peak, 0, sizeof c->peak);
+    c->ym_gain = yg; c->psg_gain = pg;
+    c->ym_mute = ym_m; c->psg_mute = psg_m;
+    if (c->engine == CHIPS_FAST) {
+        ymw_reset(c->yw);
+        psg_lite_reset(&c->pl);
+        c->pl.mute = psg_m;
+    }
+#ifdef WITH_NUKED
+    else {
+        c->yqh = c->yqt = c->ywait = 0;
+        c->pqh = c->pqt = c->psg_clk = 0;
+        OPN2_Reset(&c->ym);
+        OPN2_SetChipType(ym3438_mode_ym2612); /* YM2612 real, con efecto escalera del DAC */
+        YMPSG_Init(&c->psg);
+        ym_mute_mask = ym_m;
+        YMPSG_SetMute(&c->psg, (uint8_t)psg_m);
+    }
+#endif
 }
 
+#ifdef WITH_NUKED
 static void yq_push(chips_t *c, int port, int val)
 {
     unsigned n = (c->yqt + 1) % YQ_N;
@@ -54,52 +110,111 @@ static void yq_push(chips_t *c, int port, int val)
     c->yq[c->yqt].val = (uint8_t)val;
     c->yqt = n;
 }
+#endif
 
 void chips_ym_write(chips_t *c, int port, int reg, int val)
 {
+    if (c->engine == CHIPS_FAST) {
+        if (port == 0 && reg == 0x28 && (val & 0xF0)) {   /* key on: medidor de actividad */
+            int ch = val & 7;
+            ch = ch >= 4 ? ch - 1 : ch;
+            if (ch >= 0 && ch < 6) c->peak[ch] = c->peak[ch] > 200 ? c->peak[ch] : 200;
+        }
+        ymw_write(c->yw, port, reg, val);
+        return;
+    }
+#ifdef WITH_NUKED
     yq_push(c, port * 2, reg);
     yq_push(c, port * 2 + 1, val);
+#endif
 }
 
 void chips_psg_write(chips_t *c, int val)
 {
+    if (c->engine == CHIPS_FAST) { psg_lite_write(&c->pl, val); return; }
+#ifdef WITH_NUKED
     unsigned n = (c->pqt + 1) % PQ_N;
     if (n == c->pqh) return;
     c->pq[c->pqt] = (uint8_t)val;
     c->pqt = n;
+#endif
 }
 
 void chips_dac_play(chips_t *c, const int8_t *data, int len, double step)
 {
-    c->dac = data;
-    c->dac_len = len;
-    c->dac_step = step;
-    c->dac_pos = 0;
-    c->dac_idx = -1;
+    c->dac = data; c->dac_len = len; c->dac_step = step; c->dac_pos = 0; c->dac_idx = -1;
 }
 
 void chips_set_mute(chips_t *c, unsigned ym_mask, unsigned psg_mask)
 {
+    c->ym_mute = ym_mask; c->psg_mute = psg_mask;
+    if (c->engine == CHIPS_FAST) { c->pl.mute = psg_mask; return; }
+#ifdef WITH_NUKED
     ym_mute_mask = ym_mask;
     YMPSG_SetMute(&c->psg, (uint8_t)psg_mask);
+#endif
 }
 
 void chips_set_gain(chips_t *c, double ym_gain, double psg_gain)
 {
-    c->ym_gain = ym_gain;
-    c->psg_gain = psg_gain;
+    c->ym_gain = ym_gain; c->psg_gain = psg_gain;
 }
 
 int chips_ym_peak(chips_t *c, int ch)
 {
     int v = c->peak[ch % 6];
     c->peak[ch % 6] = 0;
-    return v;
+    return v > 255 ? 255 : v;
 }
 
-int chips_psg_vol(chips_t *c, int ch) { return c->psg.volume_out[ch & 3]; }
+/* ---------- motor rapido ---------- */
 
-void chips_render(chips_t *c, float *l, float *r, int n)
+static void render_fast(chips_t *c, float *l, float *r, int n)
+{
+    static const double PSG_TICK = 3579545.0 / 16.0 / YM_RATE;   /* pasos de PSG por muestra */
+    int32_t yl[BLOCK], yr[BLOCK];
+    float pbuf[BLOCK];
+    const float ymg = (float)(c->ym_gain * FAST_YM_GAIN_MUL / 32768.0);
+    const float pg = (float)(c->psg_gain * FAST_PSG_MUL / 32768.0 * 8192.0);
+    int done = 0;
+    while (done < n) {
+        int m = n - done < BLOCK ? n - done : BLOCK;
+        int run = 0, start = 0;
+        for (int i = 0; i < m; i++) {
+            if (c->dac_len) {
+                int k = (int)c->dac_pos;
+                if (k >= c->dac_len) c->dac_len = 0;
+                else if (k != c->dac_idx) {
+                    if (i > start) {   /* termina el tramo anterior antes de cambiar el DAC */
+                        ymw_generate(c->yw, yl + start, yr + start, i - start, c->ym_mute, c->peak);
+                        start = i;
+                    }
+                    c->dac_idx = k;
+                    ymw_write(c->yw, 0, 0x2A, (c->dac[k] + 128) & 255);
+                }
+                c->dac_pos += c->dac_step;
+            }
+            c->psg_acc += PSG_TICK;
+            int pn = (int)c->psg_acc;
+            c->psg_acc -= pn;
+            pbuf[i] = pn ? psg_lite_run(&c->pl, pn) / (float)pn : 0.f;
+            if (!pn && i) pbuf[i] = pbuf[i - 1];
+        }
+        (void)run;
+        if (m > start) ymw_generate(c->yw, yl + start, yr + start, m - start, c->ym_mute, c->peak);
+        for (int i = 0; i < m; i++) {
+            float p = pbuf[i] * pg;
+            l[done + i] = yl[i] * ymg + p;
+            r[done + i] = yr[i] * ymg + p;
+        }
+        done += m;
+    }
+}
+
+/* ---------- motor exacto (Nuked) ---------- */
+
+#ifdef WITH_NUKED
+static void render_exact(chips_t *c, float *l, float *r, int n)
 {
     for (int i = 0; i < n; i++) {
         if (c->dac_len) {
@@ -108,9 +223,8 @@ void chips_render(chips_t *c, float *l, float *r, int n)
                 c->dac_len = 0;
             } else if (k != c->dac_idx) {
                 c->dac_idx = k;
-                c->dac_val = c->dac[k];
                 yq_push(c, 0, 0x2A);
-                yq_push(c, 1, (c->dac_val + 128) & 255);
+                yq_push(c, 1, (c->dac[k] + 128) & 255);
             }
             c->dac_pos += c->dac_step;
         }
@@ -150,4 +264,13 @@ void chips_render(chips_t *c, float *l, float *r, int n)
         l[i] = (float)((sl * c->ym_gain + ps * c->psg_gain) / 32768.0);
         r[i] = (float)((sr * c->ym_gain + ps * c->psg_gain) / 32768.0);
     }
+}
+#endif
+
+void chips_render(chips_t *c, float *l, float *r, int n)
+{
+    if (c->engine == CHIPS_FAST) { render_fast(c, l, r, n); return; }
+#ifdef WITH_NUKED
+    render_exact(c, l, r, n);
+#endif
 }

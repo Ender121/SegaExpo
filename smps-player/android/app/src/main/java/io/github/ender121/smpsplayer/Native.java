@@ -26,5 +26,10 @@ final class Native {
     static native void setPal(boolean pal);
     static native void setVolume(float v);
     /** Ranura 0x81..0x87; fmt 0 = PCM de 8 bits, 1 = DPCM de 4 bits. */
+    /** Modo PicoDrive. >0 = ok (1 + juego), -1 = ROM no válida, -2 = libsmpspico no incluida en esta compilación. */
+    static native int picoOpen(String libPath, String romPath, int rate, int bootFrames, int songId);
+    static native int picoPlay(int id);
+    static native String picoGame();
+    static native void picoClose();
     static native int setDacRom(int id, int offset, int length, int fmt, int hz);
 }

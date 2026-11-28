@@ -7,6 +7,7 @@
 #include <string.h>
 #include "player.h"
 #include "rom.h"
+#include "picodrv.h"
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static player_t *P;
@@ -137,6 +138,63 @@ JNIEXPORT jint JNICALL J(songId)(JNIEnv *env, jclass c, jint idx)
     return id;
 }
 
+/* ---- modo PicoDrive: la consola entera emulada por libsmpspico (se carga con dlopen) ---- */
+static picodrv_t PD;
+static int pico_on;
+static short pico_buf[4096 * 2];
+static int pico_n, pico_pos;
+
+JNIEXPORT jint JNICALL J(picoOpen)(JNIEnv *env, jclass c, jstring lib, jstring rom, jint rate, jint boot, jint songId)
+{
+    (void)c;
+    char err[256];
+    const char *l = (*env)->GetStringUTFChars(env, lib, NULL);
+    const char *r = (*env)->GetStringUTFChars(env, rom, NULL);
+    int rc = 0;
+    pthread_mutex_lock(&mu);
+    if (pico_on) { PD.close(); picodrv_unload(&PD); pico_on = 0; }
+    if (picodrv_load(&PD, l, err, sizeof err)) rc = -2;           /* biblioteca no incluida */
+    else if (PD.open(r, rate)) { picodrv_unload(&PD); rc = -1; }  /* ROM no valida */
+    else {
+        PD.boot(boot);
+        if (songId >= 0) PD.play(songId);
+        pico_on = 1; pico_n = pico_pos = 0;
+        rc = PD.game() + 1;                                       /* 1 = juego no reconocido */
+    }
+    pthread_mutex_unlock(&mu);
+    (*env)->ReleaseStringUTFChars(env, lib, l);
+    (*env)->ReleaseStringUTFChars(env, rom, r);
+    return rc;
+}
+
+JNIEXPORT jint JNICALL J(picoPlay)(JNIEnv *env, jclass c, jint id)
+{
+    (void)env; (void)c;
+    int rc = -1;
+    pthread_mutex_lock(&mu);
+    if (pico_on) rc = PD.play(id);
+    pthread_mutex_unlock(&mu);
+    return rc;
+}
+
+JNIEXPORT jstring JNICALL J(picoGame)(JNIEnv *env, jclass c)
+{
+    (void)c;
+    char line[96] = "";
+    pthread_mutex_lock(&mu);
+    if (pico_on) snprintf(line, sizeof line, "%s", PD.game_name());
+    pthread_mutex_unlock(&mu);
+    return (*env)->NewStringUTF(env, line);
+}
+
+JNIEXPORT void JNICALL J(picoClose)(JNIEnv *env, jclass c)
+{
+    (void)env; (void)c;
+    pthread_mutex_lock(&mu);
+    if (pico_on) { PD.close(); picodrv_unload(&PD); pico_on = 0; }
+    pthread_mutex_unlock(&mu);
+}
+
 /* Rellena out con `frames` cuadros estéreo de 16 bits. */
 JNIEXPORT void JNICALL J(render)(JNIEnv *env, jclass c, jshortArray out, jint frames)
 {
@@ -144,6 +202,17 @@ JNIEXPORT void JNICALL J(render)(JNIEnv *env, jclass c, jshortArray out, jint fr
     static float buf[4096 * 2];
     if (frames > 4096) frames = 4096;
     pthread_mutex_lock(&mu);
+    if (pico_on) {
+        jshort tmp[4096 * 2];
+        for (int i = 0; i < frames; i++) {
+            if (pico_pos >= pico_n) { pico_n = PD.run(pico_buf, 4096); pico_pos = 0; if (pico_n < 0) pico_n = 0; }
+            if (!pico_n) { tmp[2 * i] = tmp[2 * i + 1] = 0; continue; }
+            tmp[2 * i] = pico_buf[2 * pico_pos]; tmp[2 * i + 1] = pico_buf[2 * pico_pos + 1]; pico_pos++;
+        }
+        pthread_mutex_unlock(&mu);
+        (*env)->SetShortArrayRegion(env, out, 0, frames * 2, tmp);
+        return;
+    }
     if (P) player_render(P, buf, frames); else memset(buf, 0, sizeof(float) * 2 * frames);
     pthread_mutex_unlock(&mu);
     jshort tmp[4096 * 2];
@@ -158,7 +227,7 @@ JNIEXPORT jboolean JNICALL J(finished)(JNIEnv *env, jclass c)
 {
     (void)env; (void)c;
     pthread_mutex_lock(&mu);
-    int f = !P || !P->loaded || P->smps.finished;
+    int f = !pico_on && (!P || !P->loaded || P->smps.finished);
     pthread_mutex_unlock(&mu);
     return f ? JNI_TRUE : JNI_FALSE;
 }

@@ -43,6 +43,15 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: PicoDrive (modo --pico; licencia propia, uso no comercial; no se incluye en el repo)
+        run: |
+          git init picodrive && cd picodrive
+          git remote add origin https://github.com/notaz/picodrive.git
+          git fetch --depth 1 origin 26ecb2b6358fefba24e3d68b9eb2efba7f10d5ee
+          git checkout FETCH_HEAD
+          git submodule update --init --recursive --depth 1
+          echo "PICODRIVE_DIR=$PWD" >> "$GITHUB_ENV"
+
       - name: Compilar APK
         working-directory: smps-player/android
         run: gradle assembleRelease --no-daemon --stacktrace
@@ -53,6 +62,9 @@ jobs:
           unzip -l "$APK" | grep -E "lib/(armeabi-v7a|arm64-v8a)/libsmpsjni.so"
           for abi in armeabi-v7a arm64-v8a; do
             unzip -l "$APK" | grep -q "lib/$abi/libsmpsjni.so" || { echo "falta $abi"; exit 1; }
+          done
+          for abi in armeabi-v7a arm64-v8a; do
+            unzip -l "$APK" | grep -q "lib/$abi/libsmpspico.so" || { echo "falta libsmpspico en $abi"; exit 1; }
           done
           "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$APK" | grep -E "^package|sdkVersion|native-code"
           "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$APK" | grep -q "^minSdkVersion:'21'\|sdkVersion:'21'" || { echo "minSdk != 21"; exit 1; }

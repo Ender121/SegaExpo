@@ -1,4 +1,5 @@
 /* smps-player: reproductor/extractor de SMPS 68k (Sonic 1) con YM2612 y SN76489 emulados. */
+#include "picodrv.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,7 +43,14 @@ static void usage(void)
 "  --z80-base HEX       direccion Z80 de los punteros del primer byte (por defecto se deduce)\n"
 "  --exact              motor Nuked ciclo a ciclo (mas fiel al chip, ~8x mas lento)\n"
 "  --fast               motor rapido (ymfm + PSG ligera), por defecto\n"
-"  --stats              muestra picos por canal al final\n");
+"  --stats              muestra picos por canal al final\n\n"
+"Modo PicoDrive (emula la consola entera; necesita libsmpspico, ver pico/):\n"
+"  smps-player --rom JUEGO.md --pico --song 05      el juego carga su propio driver y suena la cancion ID\n"
+"  --pico               usar PicoDrive en vez del driver SMPS propio (sirve S1/S2/S3/S&K/3D Blast y mas)\n"
+"  --pico-lib RUTA      ruta de libsmpspico (o variable SMPS_PICO_LIB)\n"
+"  --pico-boot N        cuadros de arranque antes de pedir la cancion (defecto 240)\n"
+"  --game s2|s3|sk|s3d  fuerza el juego si no se detecta por la cabecera\n"
+"  --mailbox z:DIR[+N]  buzon propio: z = RAM del Z80 (hex), m = RAM del 68k (FFxxxx); +N se suma al ID\n");
 }
 
 static int parse_mute(const char *s, unsigned *ym, unsigned *psg)
@@ -111,12 +119,113 @@ static int extract(rom_t *R, const char *dir)
     return 0;
 }
 
+/* ---------- modo PicoDrive ---------- */
+typedef struct {
+    picodrv_t *pd; short *tmp; int tmpn, tmppos; float vol;
+} picoaudio_t;
+
+static void pico_fill(picoaudio_t *a, float *out, int frames)
+{
+    for (int i = 0; i < frames; i++) {
+        if (a->tmppos >= a->tmpn) { a->tmpn = a->pd->run(a->tmp, 4096); a->tmppos = 0; if (a->tmpn <= 0) a->tmpn = 0; }
+        if (a->tmpn == 0) { out[2 * i] = out[2 * i + 1] = 0; continue; }
+        out[2 * i]     = a->tmp[2 * a->tmppos]     * (a->vol / 32768.f);
+        out[2 * i + 1] = a->tmp[2 * a->tmppos + 1] * (a->vol / 32768.f);
+        a->tmppos++;
+    }
+}
+
+#ifdef HAVE_SDL2
+static void sdl_pico_cb(void *ud, Uint8 *stream, int len)
+{
+    pico_fill((picoaudio_t *)ud, (float *)stream, len / 8);
+}
+#endif
+
+static int run_pico(const char *rom, int song, int rate, double seconds, const char *wavout, int boot,
+                    const char *lib, const char *game, const char *mailbox, double volume, int assert_sound)
+{
+    picodrv_t pd; char err[256];
+    if (picodrv_load(&pd, lib, err, sizeof err)) { fprintf(stderr, "%s\n", err); return 1; }
+    if (pd.open(rom, rate)) { fprintf(stderr, "PicoDrive no pudo abrir %s\n", rom); picodrv_unload(&pd); return 1; }
+    if (game) {
+        static const char *names[] = { "", "s1", "s2", "s3", "sk", "s3d" };
+        int g = 0;
+        for (int i = 1; i < 6; i++) if (!strcmp(game, names[i])) g = i;
+        if (!g) { fprintf(stderr, "--game: usa s1, s2, s3, sk o s3d\n"); return 2; }
+        pd.set_game(g);
+    }
+    if (mailbox) {
+        char sp = mailbox[0]; unsigned addr = 0; int add = 0;
+        if ((sp != 'z' && sp != 'm') || mailbox[1] != ':') { fprintf(stderr, "--mailbox z:DIR[+N] o m:FFxxxx[+N]\n"); return 2; }
+        const char *pl = strchr(mailbox, '+');
+        addr = (unsigned)strtoul(mailbox + 2, NULL, 16);
+        if (pl) add = (int)strtol(pl + 1, NULL, 16);
+        pd.set_mailbox(sp, addr, add);
+    }
+    printf("Juego: %s (%s)\n", pd.game_name(), rom);
+    if (pd.game() == 0) { fprintf(stderr, "No se reconoce el juego: usa --game o --mailbox.\n"); }
+    pd.boot(boot);
+    if (song >= 0 && pd.play(song)) { fprintf(stderr, "No se pudo pedir la cancion %02X (buzon no disponible).\n", song); }
+    int sr = pd.rate();
+    picoaudio_t A = { &pd, malloc(4096 * 4), 0, 0, (float)(volume / 0.7) };
+    int rc = 0;
+    if (wavout) {
+        if (seconds < 0) seconds = 60;
+        int total = (int)(seconds * sr), done = 0;
+        int16_t *pcm = malloc((size_t)total * 4 + 4);
+        double sumsq = 0; float peak = 0;
+        float *buf = malloc(2048 * 2 * sizeof *buf);
+        while (done < total) {
+            int n = total - done < 2048 ? total - done : 2048;
+            pico_fill(&A, buf, n);
+            for (int i = 0; i < n * 2; i++) {
+                float v = buf[i]; if (v > 1) v = 1; if (v < -1) v = -1;
+                sumsq += (double)v * v; if (fabsf(v) > peak) peak = fabsf(v);
+                pcm[done * 2 + i] = (int16_t)lrintf(v * 32767.f);
+            }
+            done += n;
+        }
+        if (wav_write16(wavout, pcm, done, sr)) { perror(wavout); rc = 1; }
+        else {
+            double rms = sqrt(sumsq / (done * 2.0 + 1));
+            printf("%s: %.2f s, pico %.3f, RMS %.4f\n", wavout, done / (double)sr, peak, rms);
+            if (assert_sound && rms < 0.001) { fprintf(stderr, "ERROR: salida en silencio\n"); rc = 3; }
+        }
+        free(buf); free(pcm);
+    } else {
+#ifdef HAVE_SDL2
+        SDL_SetMainReady();
+        if (SDL_Init(SDL_INIT_AUDIO) < 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
+        SDL_AudioSpec want, got; SDL_zero(want);
+        want.freq = sr; want.format = AUDIO_F32SYS; want.channels = 2; want.samples = 1024;
+        want.callback = sdl_pico_cb; want.userdata = &A;
+        SDL_AudioDeviceID dev = SDL_OpenAudioDevice(NULL, 0, &want, &got, 0);
+        if (!dev) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
+        SDL_PauseAudioDevice(dev, 0);
+        printf("Reproduciendo (%d Hz). Ctrl+C para salir.\n", got.freq);
+        Uint32 t0 = SDL_GetTicks();
+        while (seconds < 0 || (SDL_GetTicks() - t0) / 1000.0 < seconds) SDL_Delay(50);
+        SDL_CloseAudioDevice(dev);
+        SDL_Quit();
+#else
+        fprintf(stderr, "Compilado sin SDL2: usa --wav SALIDA.wav para renderizar.\n"); rc = 2;
+#endif
+    }
+    free(A.tmp);
+    pd.close();
+    picodrv_unload(&pd);
+    return rc;
+}
+
 int main(int argc, char **argv)
 {
     const char *bin = NULL, *rompath = NULL, *wavout = NULL, *extdir = NULL;
     int fmt = -1, zbase = -1, exact = 0, song = -1, list = 0, rate = 48000, fps = 60, filter = 0, assert_sound = 0, stats = 0;
     double seconds = -1, volume = 0.7, psg_gain = 1.0;
     unsigned ymm = 0, psgm = 0;
+    int use_pico = 0, pboot = 240;
+    const char *plib = NULL, *pgame = NULL, *pmail = NULL;
     dacopt_t dacs[16];
     int ndac = 0;
 
@@ -143,6 +252,11 @@ int main(int argc, char **argv)
             fmt = !strcmp(v, "z80") ? SMPS_Z80 : !strcmp(v, "68k") ? SMPS_68K : -1;
         }
         else if (!strcmp(a, "--z80-base")) zbase = (int)strtol(NEXT, NULL, 16);
+        else if (!strcmp(a, "--pico")) use_pico = 1;
+        else if (!strcmp(a, "--pico-lib")) plib = NEXT;
+        else if (!strcmp(a, "--pico-boot")) pboot = atoi(NEXT);
+        else if (!strcmp(a, "--game")) pgame = NEXT;
+        else if (!strcmp(a, "--mailbox")) pmail = NEXT;
         else if (!strcmp(a, "--exact")) exact = 1;
         else if (!strcmp(a, "--fast")) exact = 0;
         else if (!strcmp(a, "--dac") || !strcmp(a, "--dac-rom")) {
@@ -158,6 +272,10 @@ int main(int argc, char **argv)
     }
     if (rate < 8000 || rate > 192000) { fprintf(stderr, "--rate fuera de rango\n"); return 2; }
     if (!bin && !rompath) { usage(); return 2; }
+    if (use_pico) {
+        if (!rompath) { fprintf(stderr, "--pico requiere --rom JUEGO\n"); return 2; }
+        return run_pico(rompath, song, rate, seconds, wavout, pboot, plib, pgame, pmail, volume, assert_sound);
+    }
 
     rom_t R; int have_rom = 0;
     if (rompath) {

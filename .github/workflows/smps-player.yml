@@ -54,8 +54,18 @@ jobs:
             mingw-w64-ucrt-x86_64-python
             zip
 
+      - name: PicoDrive (modo --pico; licencia propia, uso no comercial; no se incluye en el repo)
+        if: runner.os != 'Windows'
+        run: |
+          git init picodrive && cd picodrive
+          git remote add origin https://github.com/notaz/picodrive.git
+          git fetch --depth 1 origin 26ecb2b6358fefba24e3d68b9eb2efba7f10d5ee
+          git checkout FETCH_HEAD
+          git submodule update --init --recursive --depth 1
+          echo "PICODRIVE_DIR=$PWD" >> "$GITHUB_ENV"
+
       - name: Configurar
-        run: cmake -S smps-player -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S smps-player -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ${PICODRIVE_DIR:+-DPICODRIVE_DIR=$PICODRIVE_DIR}
 
       - name: Compilar
         run: cmake --build build
@@ -72,6 +82,8 @@ jobs:
         run: |
           mkdir -p dist/smps-player-${{ matrix.name }}
           cp build/smps-player* dist/smps-player-${{ matrix.name }}/ || true
+          cp build/pico/libsmpspico.* dist/smps-player-${{ matrix.name }}/ 2>/dev/null || true
+          [ -n "$PICODRIVE_DIR" ] && cp "$PICODRIVE_DIR/COPYING" dist/smps-player-${{ matrix.name }}/LICENSE-picodrive || true
           rm -f dist/smps-player-${{ matrix.name }}/*.a dist/smps-player-${{ matrix.name }}/*.ninja*
           cp smps-player/README.md smps-player/COPYING dist/smps-player-${{ matrix.name }}/
           cp smps-player/third_party/nuked-opn2/LICENSE dist/smps-player-${{ matrix.name }}/LICENSE-nuked-opn2

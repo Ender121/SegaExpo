@@ -11,6 +11,32 @@ está portado a C.
   para móviles modestos).
 - **Exacto** (`--exact`): Nuked-OPN2 / Nuked-PSG, ciclo a ciclo y más pesado. Se puede quitar con `-DWITH_NUKED=OFF`.
 
+## Modo PicoDrive: Sonic 3, Sonic & Knuckles, Sonic 3D Blast y cualquier juego
+
+Para los juegos cuyo driver no está portado a C (S3, S&K, S3D Blast, Chaotix…), `--pico` emula **la consola entera**
+con el núcleo de [PicoDrive](https://github.com/notaz/picodrive) (68000, Z80, YM2612, SN76489, 32X): el juego carga su
+propio driver de sonido desde la ROM y el reproductor le pide la canción. Sin vídeo ni controles, así que va muy rápido
+(≈400x tiempo real en un PC) y suena como en la consola. Hace falta la ROM.
+
+```sh
+smps-player --rom sonic3k.md --pico --song 01                   # reproduce el ID 01 (AIZ 1 en S3&K)
+smps-player --rom sonic2.md  --pico --song 82 --wav ehz.wav     # Sonic 2: 0x81.. = canciones
+smps-player --rom otro.md --pico --mailbox z:1C0A --song 03     # juego sin preajuste: buzon en la RAM del Z80
+```
+
+- El juego se reconoce por la cabecera de la ROM (`--game s2|s3|sk|s3d` para forzarlo). Preajustes del buzón:
+  **S2** (RAM Z80 `1B88`, comprobado con el código fuente), **S3 / S&K** (RAM Z80 `1C0A`, `zMusicNumber`, comprobado con el
+  desensamblado), **S3D Blast** (se asume el mismo que S3K, **sin verificar**: si no suena, usa `--mailbox`).
+  Sonic 1 usa un driver de 68k dentro del propio juego: para S1 sigue usándose el modo normal (`--rom`/`--song`).
+- Tras arrancar el juego (`--pico-boot` cuadros, 240 por defecto) se **congela el 68000** para que el juego no pise la
+  canción con sus propios sonidos; solo corre el Z80 con el driver.
+- Los IDs de canción son los del juego (S3&K: `01`=AIZ1 … `2A`=1UP; S2: `81`…`9F`).
+- `libsmpspico` se compila **aparte** y se carga en tiempo de ejecución: `cmake -S smps-player -B build -DPICODRIVE_DIR=RUTA`
+  (carpeta de PicoDrive clonada con `--recurse-submodules`) o `cmake -S pico -B build-pico -DPICODRIVE_DIR=RUTA`. Linux, macOS y Android;
+  en Windows de momento no. En Android la app tiene el botón «Abrir ROM con PicoDrive».
+- La prueba `render-pico` usa una «ROM» sintética propia (`tests/make_test_rom.py`), sin datos de ningún juego. Los preajustes
+  de S2/S3K están sacados del código fuente de los drivers, pero **no se han probado con ROMs reales** (aquí no las hay).
+
 ## Formato
 
 `--format auto|68k|z80` (por defecto `auto`) y `--z80-base HEX` para un .bin suelto de Z80 con base distinta
@@ -71,6 +97,7 @@ El workflow `smps-player-android.yml` lo compila y publica `smps-player-android.
 
 ## Licencias
 
-ymfm es BSD-3-Clause (Aaron Giles). Nuked-OPN2 es LGPL-2.1+ y Nuked-PSG es GPL-2.0+ (Nuke.YKT). Como se enlazan juntos, el conjunto se distribuye
-bajo **GPL-2.0-or-later** (ver `COPYING`). Los textos originales están en `third_party/*/LICENSE`.
-`tests/beep.bin` es una canción de prueba propia, no contiene datos de ningún juego.
+El código propio, ymfm (BSD-3-Clause, Aaron Giles), Nuked-OPN2 (LGPL-2.1+) y Nuked-PSG (GPL-2.0+) van en este repositorio.
+**PicoDrive no se incluye**: tiene licencia propia que prohíbe la venta y el uso comercial, y no es compatible con la GPL. Por eso
+vive en una biblioteca separada (`libsmpspico`) que se descarga y compila aparte y se carga con `dlopen`; el CI la descarga de
+su repositorio y la distribuye junto al binario con su licencia (`LICENSE-picodrive`). Úsala solo de forma no comercial.

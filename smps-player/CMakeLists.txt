@@ -33,10 +33,10 @@ if(WITH_NUKED)
 endif()
 
 add_executable(smps-player
-  src/main.c src/player.c src/smps.c src/chips.c src/psg_lite.c src/ymfm_c.cpp
+  src/main.c src/picodrv.c src/player.c src/smps.c src/chips.c src/psg_lite.c src/ymfm_c.cpp
   src/rom.c src/wav.c)
 target_include_directories(smps-player PRIVATE src)
-target_link_libraries(smps-player PRIVATE ymfm)
+target_link_libraries(smps-player PRIVATE ymfm ${CMAKE_DL_LIBS})
 if(WITH_NUKED)
   target_link_libraries(smps-player PRIVATE nuked)
   target_compile_definitions(smps-player PRIVATE WITH_NUKED)
@@ -93,6 +93,18 @@ if(WITH_NUKED)
       -DSRC=${CMAKE_SOURCE_DIR}/tests/beep.bin
       -DOUT=${CMAKE_BINARY_DIR}/test-beep-exact.wav
       -DEXTRA=--exact
+      -P ${CMAKE_SOURCE_DIR}/tests/run_render.cmake)
+endif()
+# Modo PicoDrive (opcional): -DPICODRIVE_DIR=<carpeta de notaz/picodrive> compila libsmpspico y su prueba.
+set(PICODRIVE_DIR "" CACHE PATH "Carpeta de notaz/picodrive (clonada con --recurse-submodules) para el modo --pico")
+if(PICODRIVE_DIR AND NOT WIN32)
+  add_subdirectory(pico)
+  add_test(NAME render-pico
+    COMMAND ${CMAKE_COMMAND}
+      -DEXE=$<TARGET_FILE:smps-player>
+      -DSRC=--pico
+      "-DEXTRA=--rom|${CMAKE_SOURCE_DIR}/tests/pico_test.bin|--song|05|--pico-boot|30|--pico-lib|$<TARGET_FILE:smpspico>"
+      -DOUT=${CMAKE_BINARY_DIR}/test-pico.wav
       -P ${CMAKE_SOURCE_DIR}/tests/run_render.cmake)
 endif()
 install(TARGETS smps-player RUNTIME DESTINATION bin)

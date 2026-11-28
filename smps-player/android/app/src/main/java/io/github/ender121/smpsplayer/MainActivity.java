@@ -43,6 +43,9 @@ public class MainActivity extends Activity {
     private int currentRom = -1;      // índice en la ROM, o -1 si es un .bin suelto
     private byte[] currentBin;        // .bin suelto cargado
     private int saveIndex = -1;
+    private static final int REQ_PICO = 3;
+    private boolean picoMode;
+    private EditText picoId;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -69,6 +72,31 @@ public class MainActivity extends Activity {
             public void onClick(View v) { openFile(); }
         });
         root.addView(open);
+
+        Button pico = new Button(this);
+        pico.setText("Abrir ROM con PicoDrive (consola completa)");
+        pico.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                startActivityForResult(i, REQ_PICO);
+            }
+        });
+        root.addView(pico);
+        LinearLayout prow = new LinearLayout(this);
+        prow.setOrientation(LinearLayout.HORIZONTAL);
+        picoId = new EditText(this);
+        picoId.setHint("ID de canción (hex)");
+        picoId.setSingleLine(true);
+        Button picoGo = new Button(this);
+        picoGo.setText("Pedir ID");
+        picoGo.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { picoPlay(); }
+        });
+        prow.addView(picoId, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 2f));
+        prow.addView(picoGo, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(prow);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -182,7 +210,11 @@ public class MainActivity extends Activity {
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         final Uri uri = data.getData();
         try {
-            if (req == REQ_OPEN) {
+            if (req == REQ_PICO) {
+                openPico(uri);
+            } else if (req == REQ_OPEN) {
+                Native.picoClose();
+                picoMode = false;
                 handleOpen(readAll(uri));
             } else if (req == REQ_SAVE && saveIndex >= 0) {
                 byte[] d = Native.romSongBytes(saveIndex);
@@ -211,6 +243,40 @@ public class MainActivity extends Activity {
             return out.toByteArray();
         } finally {
             in.close();
+        }
+    }
+
+    /** Copia la ROM a la caché (PicoDrive necesita una ruta) y arranca la consola emulada. */
+    private void openPico(Uri uri) throws Exception {
+        pauseAudio();
+        byte[] d = readAll(uri);
+        java.io.File f = new java.io.File(getCacheDir(), "pico_rom.bin");
+        java.io.FileOutputStream fo = new java.io.FileOutputStream(f);
+        try { fo.write(d); } finally { fo.close(); }
+        int sr = AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC);
+        if (sr < 8000) sr = 48000;
+        say("Arrancando la consola…");
+        int rc = Native.picoOpen(getApplicationInfo().nativeLibraryDir + "/libsmpspico.so", f.getAbsolutePath(), sr, 240, -1);
+        if (rc == -2) { say("Esta compilación no incluye PicoDrive (libsmpspico)."); return; }
+        if (rc < 0) { say("PicoDrive no pudo abrir esa ROM."); return; }
+        picoMode = true;
+        loaded = true;
+        currentRom = -1;
+        currentBin = null;
+        adapter.clear();
+        say("PicoDrive: " + Native.picoGame() + (rc == 1 ? " (juego no reconocido: no sé dónde pedir canciones)" : "")
+                + ". Escribe el ID de la canción (hex) y pulsa «Pedir ID».");
+        startAudio();
+    }
+
+    private void picoPlay() {
+        if (!picoMode) { say("Primero abre una ROM con PicoDrive."); return; }
+        try {
+            int id = Integer.parseInt(picoId.getText().toString().trim(), 16);
+            say(Native.picoPlay(id) == 0 ? "Pedida la canción " + Integer.toHexString(id).toUpperCase() + "." : "No se pudo pedir (juego sin buzón conocido).");
+            if (paused) startAudio();
+        } catch (NumberFormatException e) {
+            say("ID no válido (hex).");
         }
     }
 

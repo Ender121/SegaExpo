@@ -32,6 +32,7 @@ smps-player --rom otro.md --pico --mailbox z:1C0A --song 03     # juego sin prea
 - En la app Android, «Abrir .bin / ROM» usa PicoDrive con las ROM (S1 y ROM sin juego reconocido con SMPS 68k siguen por el motor nativo): se detecta el juego y aparece la lista de canciones: tocas una y el driver
   del propio juego la reproduce. Los nombres vienen de los desensamblados de S2 y S3K; S3 (mismo mapa que S&K) y S3D (lista
   genérica de IDs 01–40) están sin verificar con ROM real.
+- «Cargar ROM (emulador)» abre una pantalla de emulador tradicional (video, audio y mando táctil) y «Inspeccionar VRAM» muestra los sprites cargados y la hoja de baldosas.
 - Tras arrancar el juego (`--pico-boot` cuadros, 240 por defecto) se **congela el 68000** para que el juego no pise la
   canción con sus propios sonidos; solo corre el Z80 con el driver.
 - Los IDs de canción son los del juego (S3&K: `01`=AIZ1 … `2A`=1UP; S2: `81`…`9F`).

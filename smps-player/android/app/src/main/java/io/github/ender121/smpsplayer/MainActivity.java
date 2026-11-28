@@ -145,6 +145,16 @@ public class MainActivity extends Activity {
             public boolean onItemLongClick(AdapterView<?> p, View v, int pos, long id) { saveSong(pos); return true; }
         });
         root.addView(list, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        Button emu = new Button(this);
+        emu.setText("Cargar ROM (emulador)");
+        emu.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                pauseAudio();
+                startActivity(new Intent(MainActivity.this, EmuActivity.class));
+            }
+        });
+        root.addView(emu);
         setContentView(root);
     }
 

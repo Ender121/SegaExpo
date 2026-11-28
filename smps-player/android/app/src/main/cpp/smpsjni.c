@@ -236,6 +236,49 @@ JNIEXPORT jint JNICALL J(picoSprites)(JNIEnv *env, jclass c, jintArray out, jint
     return n;
 }
 
+/* Edicion de baldosas (32 bytes) y paleta (64 colores ARGB). */
+JNIEXPORT jint JNICALL J(picoTileGet)(JNIEnv *env, jclass c, jint t, jbyteArray out)
+{
+    (void)c;
+    unsigned char b[32];
+    int rc = -1;
+    pthread_mutex_lock(&mu);
+    if (pico_on && PD.tile_get(t, b) == 0) { (*env)->SetByteArrayRegion(env, out, 0, 32, (const jbyte *)b); rc = 0; }
+    pthread_mutex_unlock(&mu);
+    return rc;
+}
+
+JNIEXPORT jint JNICALL J(picoTilePatch)(JNIEnv *env, jclass c, jint t, jbyteArray in)
+{
+    (void)c;
+    unsigned char b[32];
+    int rc = -1;
+    (*env)->GetByteArrayRegion(env, in, 0, 32, (jbyte *)b);
+    pthread_mutex_lock(&mu);
+    if (pico_on) rc = PD.tile_patch(t, b);
+    pthread_mutex_unlock(&mu);
+    return rc;
+}
+
+JNIEXPORT void JNICALL J(picoTileUnpatch)(JNIEnv *env, jclass c, jint t)
+{
+    (void)env; (void)c;
+    pthread_mutex_lock(&mu);
+    if (pico_on) PD.tile_unpatch(t);
+    pthread_mutex_unlock(&mu);
+}
+
+JNIEXPORT jint JNICALL J(picoCram)(JNIEnv *env, jclass c, jintArray out)
+{
+    (void)c;
+    unsigned a[64];
+    int rc = -1;
+    pthread_mutex_lock(&mu);
+    if (pico_on && PD.cram(a) == 0) { (*env)->SetIntArrayRegion(env, out, 0, 64, (const jint *)a); rc = 0; }
+    pthread_mutex_unlock(&mu);
+    return rc;
+}
+
 /* Lista de canciones del juego detectado: "XX  Nombre" (XX = ID hex que se pide al driver). */
 JNIEXPORT jobjectArray JNICALL J(picoSongs)(JNIEnv *env, jclass c)
 {

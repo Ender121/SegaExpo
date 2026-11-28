@@ -35,6 +35,11 @@ final class Native {
     static native int picoFrame(int[] argb);
     static native int picoTiles(int[] argb, int pal);
     static native int picoSprites(int[] argb, int[] info);
+    /** Edición de baldosas (32 bytes, 4 bpp). Un parche se mantiene toda la sesión. */
+    static native int picoTileGet(int tile, byte[] out32);
+    static native int picoTilePatch(int tile, byte[] in32);
+    static native void picoTileUnpatch(int tile);
+    static native int picoCram(int[] argb64);
     /** Lista de canciones del juego detectado: "XX  Nombre". */
     static native String[] picoSongs();
     static native void picoClose();

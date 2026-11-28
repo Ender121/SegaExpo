@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define SMPSPICO_API_VERSION 2
+#define SMPSPICO_API_VERSION 3
 
 /* Juegos con buzon conocido (se detectan por la cabecera de la ROM; spm_set_game fuerza uno). */
 enum { SPM_GAME_UNKNOWN = 0, SPM_GAME_S1, SPM_GAME_S2, SPM_GAME_S3, SPM_GAME_SK, SPM_GAME_S3D, SPM_GAME_CUSTOM };
@@ -43,6 +43,11 @@ void  spm_pad(unsigned bits);
 int   spm_frame(unsigned *argb, int *w, int *h);          /* argb: 320*240; copia el ultimo cuadro */
 int   spm_tiles(unsigned *argb, int pal);                 /* 512x256: las 2048 baldosas de la VRAM */
 int   spm_sprites(unsigned *argb, int *info, int max);    /* 320x256 + info[6*n]; devuelve cuantos */
+/* Edicion de baldosas: get/patch trabajan con 32 bytes (4 bpp); un patch se mantiene toda la sesion. */
+int   spm_tile_get(int t, unsigned char *b32);
+int   spm_tile_patch(int t, const unsigned char *b32);
+void  spm_tile_unpatch(int t);
+int   spm_cram(unsigned *argb);                           /* 64 colores ARGB */
 
 #ifdef __cplusplus
 }

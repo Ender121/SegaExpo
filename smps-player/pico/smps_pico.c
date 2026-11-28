@@ -13,7 +13,8 @@ static struct {
     short *snd; int sndcap;
     short *out; int outn, outcap;
     unsigned short *vout;
-    int video, vl, vlines, vc, vcols;          /* video activado y geometria del ultimo cuadro */
+    int video, vl, vlines, vc, vcols;
+    unsigned char patched[2048]; unsigned char pdata[2048][32];   /* ediciones de baldosas de la sesion */          /* video activado y geometria del ultimo cuadro */
 } S;
 
 /* ---- ganchos que PicoDrive espera de la plataforma ---- */
@@ -152,11 +153,22 @@ int spm_game(void) { return S.game; }
 const unsigned char *spm_z80ram(void) { return PicoMem.zram; }
 const unsigned char *spm_m68kram(void) { return PicoMem.ram; }
 
+static uint32_t md_rgb(unsigned c);
+static void put_tile(int t, const unsigned char *b)
+{
+    for (int i = 0; i < 16; i++) PicoMem.vram[(t & 0x7FF) * 16 + i] = (unsigned short)((b[i * 2] << 8) | b[i * 2 + 1]);
+}
+static void apply_patches(void)
+{
+    for (int t = 0; t < 2048; t++) if (S.patched[t]) put_tile(t, S.pdata[t]);
+}
+
 int spm_run(short *out, int max_samples)
 {
     S.outn = 0;
     PicoIn.skipFrame = S.video ? 0 : 1;
     PicoFrame();
+    apply_patches();
     int n = S.outn < max_samples ? S.outn : max_samples;
     if (out && n > 0) memcpy(out, S.out, (size_t)n * 4);
     return n;
@@ -210,6 +222,29 @@ void spm_stop(void)
 }
 
 /* ---- video, mando y visor de VRAM (modo emulador) ---- */
+/* Baldosa 't' de la VRAM como 32 bytes (4 bpp, en el orden de la consola). */
+int spm_tile_get(int t, unsigned char *b)
+{
+    if (!S.open || t < 0 || t > 2047) return -1;
+    for (int i = 0; i < 16; i++) { unsigned short w = PicoMem.vram[t * 16 + i]; b[i * 2] = w >> 8; b[i * 2 + 1] = w & 255; }
+    return 0;
+}
+/* Edita la baldosa y la deja fija durante toda la sesion (se reescribe tras cada cuadro: el juego no la pisa). */
+int spm_tile_patch(int t, const unsigned char *b)
+{
+    if (!S.open || t < 0 || t > 2047) return -1;
+    memcpy(S.pdata[t], b, 32); S.patched[t] = 1; put_tile(t, b);
+    return 0;
+}
+void spm_tile_unpatch(int t) { if (S.open && t >= 0 && t < 2048) S.patched[t] = 0; }
+/* Paleta actual: 64 colores ARGB. */
+int spm_cram(unsigned *argb)
+{
+    if (!S.open) return -1;
+    for (int i = 0; i < 64; i++) argb[i] = md_rgb(PicoMem.cram[i]);
+    return 0;
+}
+
 void spm_video(int on) { S.video = on; PicoIn.skipFrame = on ? 0 : 1; }
 void spm_pad(unsigned bits) { PicoIn.pad[0] = (unsigned short)bits; }
 

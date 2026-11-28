@@ -256,7 +256,21 @@ public class MainActivity extends Activity {
         int sr = AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC);
         if (sr < 8000) sr = 48000;
         say("Arrancando la consola…");
-        int rc = Native.picoOpen(getApplicationInfo().nativeLibraryDir + "/libsmpspico.so", f.getAbsolutePath(), sr, 240, -1);
+        final String lib = getApplicationInfo().nativeLibraryDir + "/libsmpspico.so";
+        final String path = f.getAbsolutePath();
+        final int rate = sr;
+        // El arranque del juego tarda un poco: fuera del hilo de la interfaz para no bloquearla.
+        new Thread(new Runnable() {
+            public void run() {
+                final int rc = Native.picoOpen(lib, path, rate, 240, -1);
+                runOnUiThread(new Runnable() {
+                    public void run() { picoOpened(rc); }
+                });
+            }
+        }, "pico-boot").start();
+    }
+
+    private void picoOpened(int rc) {
         if (rc == -2) { say("Esta compilación no incluye PicoDrive (libsmpspico)."); return; }
         if (rc < 0) { say("PicoDrive no pudo abrir esa ROM."); return; }
         picoMode = true;

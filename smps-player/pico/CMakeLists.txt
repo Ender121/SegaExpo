@@ -29,6 +29,11 @@ add_library(smpspico SHARED ${PICO_SRC} smps_pico.c)
 target_include_directories(smpspico PRIVATE ${P} ${P}/zlib ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(smpspico PRIVATE
   EMU_F68K _USE_CZ80 FAMEC_NO_GOTOS HAVE_ZLIB __LIBRETRO__ NO_ARM_ASM)
+# PicoDrive guarda punteros a funcion como (dir >> 1) en sus tablas de memoria: exige codigo ARM (no Thumb) en ARM de 32 bits,
+# porque en Thumb el bit 0 de la direccion vale 1 y se pierde (cuelgue/SIGSEGV al ejecutar el 68000).
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm|armv7|armv7-a|armv7l|armeabi-v7a)$" OR (ANDROID AND ANDROID_ABI STREQUAL "armeabi-v7a"))
+  target_compile_options(smpspico PRIVATE -marm)
+endif()
 # DRC del SH2 (32X) solo donde PicoDrive lo soporta y lo hemos probado.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
   target_compile_definitions(smpspico PRIVATE DRC_SH2)

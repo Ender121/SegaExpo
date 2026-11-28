@@ -2,7 +2,6 @@ name: smps-player-android
 
 on:
   push:
-   workflow_dispatch:
     branches: [main, master]
     paths: ['smps-player/**', '.github/workflows/smps-player-android.yml']
     tags: ['smps-player-v*']
@@ -15,6 +14,7 @@ permissions:
 
 jobs:
   apk:
+    timeout-minutes: 60
     name: APK (minSdk 21, armeabi-v7a + arm64-v8a)
     runs-on: ubuntu-latest
     steps:

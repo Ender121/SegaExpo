@@ -43,9 +43,8 @@ public class MainActivity extends Activity {
     private int currentRom = -1;      // índice en la ROM, o -1 si es un .bin suelto
     private byte[] currentBin;        // .bin suelto cargado
     private int saveIndex = -1;
-    private static final int REQ_PICO = 3;
     private boolean picoMode;
-    private EditText picoId;
+    private byte[] lastRom;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -72,31 +71,6 @@ public class MainActivity extends Activity {
             public void onClick(View v) { openFile(); }
         });
         root.addView(open);
-
-        Button pico = new Button(this);
-        pico.setText("Abrir ROM con PicoDrive (consola completa)");
-        pico.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("*/*");
-                startActivityForResult(i, REQ_PICO);
-            }
-        });
-        root.addView(pico);
-        LinearLayout prow = new LinearLayout(this);
-        prow.setOrientation(LinearLayout.HORIZONTAL);
-        picoId = new EditText(this);
-        picoId.setHint("ID de canción (hex)");
-        picoId.setSingleLine(true);
-        Button picoGo = new Button(this);
-        picoGo.setText("Pedir ID");
-        picoGo.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { picoPlay(); }
-        });
-        prow.addView(picoId, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 2f));
-        prow.addView(picoGo, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(prow);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -210,9 +184,7 @@ public class MainActivity extends Activity {
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         final Uri uri = data.getData();
         try {
-            if (req == REQ_PICO) {
-                openPico(uri);
-            } else if (req == REQ_OPEN) {
+            if (req == REQ_OPEN) {
                 Native.picoClose();
                 picoMode = false;
                 handleOpen(readAll(uri));
@@ -247,9 +219,8 @@ public class MainActivity extends Activity {
     }
 
     /** Copia la ROM a la caché (PicoDrive necesita una ruta) y arranca la consola emulada. */
-    private void openPico(Uri uri) throws Exception {
+    private void openPico(byte[] d) throws Exception {
         pauseAudio();
-        byte[] d = readAll(uri);
         java.io.File f = new java.io.File(getCacheDir(), "pico_rom.bin");
         java.io.FileOutputStream fo = new java.io.FileOutputStream(f);
         try { fo.write(d); } finally { fo.close(); }
@@ -271,8 +242,22 @@ public class MainActivity extends Activity {
     }
 
     private void picoOpened(int rc) {
-        if (rc == -2) { say("Esta compilación no incluye PicoDrive (libsmpspico)."); return; }
-        if (rc < 0) { say("PicoDrive no pudo abrir esa ROM."); return; }
+        if (rc == 1 || rc == 2) {
+            // Juego no reconocido o Sonic 1 (driver en el 68000): si hay SMPS 68k nativo, se usa ese.
+            if (lastRom != null && Native.loadRom(lastRom) > 0) rc = -3;
+        }
+        if (rc < 0) {
+            // Sin PicoDrive (o ROM que no abre): se intenta el escaneo SMPS nativo.
+            Native.picoClose();
+            picoMode = false;
+            if (lastRom != null && Native.loadRom(lastRom) > 0) {
+                for (String s : Native.romSongs()) adapter.add(s);
+                say("ROM: " + Native.romInfo() + ". Toca una canción para oírla.");
+            } else {
+                say(rc == -2 ? "Esta compilación no incluye PicoDrive (libsmpspico)." : "PicoDrive no pudo abrir esa ROM.");
+            }
+            return;
+        }
         picoMode = true;
         loaded = true;
         currentRom = -1;
@@ -280,7 +265,7 @@ public class MainActivity extends Activity {
         adapter.clear();
         for (String s : Native.picoSongs()) adapter.add(s);
         say("PicoDrive: " + Native.picoGame() + (rc == 1 ? " (juego no reconocido: lista genérica de IDs; prueba cuáles suenan)" : "")
-                + ". Toca una canción de la lista (o escribe un ID hex).");
+                + ". Toca una canción de la lista.");
         startAudio();
     }
 
@@ -291,17 +276,6 @@ public class MainActivity extends Activity {
         int id = Integer.parseInt(s.substring(0, 2), 16);
         say(Native.picoPlay(id) == 0 ? "Reproduciendo: " + s : "No se pudo pedir (juego sin buzón conocido).");
         if (paused) startAudio();
-    }
-
-    private void picoPlay() {
-        if (!picoMode) { say("Primero abre una ROM con PicoDrive."); return; }
-        try {
-            int id = Integer.parseInt(picoId.getText().toString().trim(), 16);
-            say(Native.picoPlay(id) == 0 ? "Pedida la canción " + Integer.toHexString(id).toUpperCase() + "." : "No se pudo pedir (juego sin buzón conocido).");
-            if (paused) startAudio();
-        } catch (NumberFormatException e) {
-            say("ID no válido (hex).");
-        }
     }
 
     /** Un archivo corto con cabecera válida es una canción suelta; el resto se trata como ROM. */
@@ -315,6 +289,9 @@ public class MainActivity extends Activity {
             say(".bin SMPS cargado (" + d.length + " bytes).");
             startAudio();
             return;
+        }
+        if (d.length > 0x8000) {            // ROM: PicoDrive la ejecuta y el driver del juego toca la canción
+            try { lastRom = d; openPico(d); return; } catch (Exception e) { say("Error: " + e.getMessage()); return; }
         }
         int n = Native.loadRom(d);
         currentBin = null;

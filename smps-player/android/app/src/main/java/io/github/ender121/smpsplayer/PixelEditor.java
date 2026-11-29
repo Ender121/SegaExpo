@@ -12,6 +12,8 @@ final class PixelEditor extends View {
     final int[] idx;
     final int[] pal = new int[16];
     int sel = 1;
+    int cellPx = 0;            // tamaño de celda fijo (0 = ajustar al ancho)
+    boolean pan;               // true: los toques desplazan en vez de pintar
     private final Paint p = new Paint();
 
     PixelEditor(Context c, int w, int h) {
@@ -22,7 +24,7 @@ final class PixelEditor extends View {
 
     @Override
     protected void onMeasure(int wm, int hm) {
-        int width = MeasureSpec.getSize(wm);
+        int width = cellPx > 0 ? cellPx * w : MeasureSpec.getSize(wm);
         setMeasuredDimension(width, width * h / w);
     }
 
@@ -43,6 +45,7 @@ final class PixelEditor extends View {
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         int a = e.getActionMasked();
+        if (pan) return false;                       // modo mover: lo gestionan los scroll
         if (a == MotionEvent.ACTION_DOWN) getParent().requestDisallowInterceptTouchEvent(true);
         if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE) {
             int x = (int) (e.getX() * w / getWidth()), y = (int) (e.getY() * h / getHeight());

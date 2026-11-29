@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -28,6 +29,8 @@ public class VramActivity extends Activity {
     private ImageView spr, tiles;
     private TextView info;
     private int pal, nSprites;
+    private float zoom = 1f;
+    private LinearLayout zbox;
     private SpriteSession.Result pending;
 
     @Override
@@ -53,6 +56,16 @@ public class VramActivity extends Activity {
         save.setText("Guardar ROM modificada");
         save.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { saveRom(); } });
         root.addView(save);
+        LinearLayout zb = new LinearLayout(this);
+        Button zm = new Button(this);
+        zm.setText("Zoom −");
+        zm.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { setZoom(zoom / 1.5f); } });
+        Button zp = new Button(this);
+        zp.setText("Zoom +");
+        zp.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { setZoom(zoom * 1.5f); } });
+        zb.addView(zm, new LinearLayout.LayoutParams(0, -2, 1f));
+        zb.addView(zp, new LinearLayout.LayoutParams(0, -2, 1f));
+        root.addView(zb);
 
         ScrollView sv = new ScrollView(this);
         LinearLayout body = new LinearLayout(this);
@@ -83,7 +96,10 @@ public class VramActivity extends Activity {
                 return true;
             }
         });
-        sv.addView(body);
+        zbox = body;
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.addView(body, new HorizontalScrollView.LayoutParams(-2, -2));
+        sv.addView(hs, new ScrollView.LayoutParams(-2, -2));
         root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
         refresh();
@@ -92,9 +108,22 @@ public class VramActivity extends Activity {
     private ImageView image(LinearLayout parent) {
         ImageView v = new ImageView(this);
         v.setAdjustViewBounds(true);
+        v.setScaleType(ImageView.ScaleType.FIT_XY);
         v.setBackgroundColor(0xFF202020);
-        parent.addView(v, new LinearLayout.LayoutParams(-1, -2));
+        parent.addView(v, new LinearLayout.LayoutParams(baseWidth(), -2));
         return v;
+    }
+
+    private int baseWidth() { return (int) ((getResources().getDisplayMetrics().widthPixels - 32) * zoom); }
+
+    /** Zoom del visor: las imágenes se amplían y se desplazan con scroll en ambos ejes. */
+    private void setZoom(float z) {
+        zoom = Math.max(1f, Math.min(8f, z));
+        for (ImageView v : new ImageView[] {spr, tiles}) {
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
+            lp.width = baseWidth();
+            v.setLayoutParams(lp);
+        }
     }
 
     private void show(ImageView v, int[] px, int w, int h) {
@@ -159,7 +188,31 @@ public class VramActivity extends Activity {
         }
         box.addView(rows[0]);
         box.addView(rows[1]);
-        box.addView(ed, new LinearLayout.LayoutParams(-1, -2));
+        final int base = Math.max(8, (getResources().getDisplayMetrics().widthPixels - 120) / w);
+        ed.cellPx = base;
+        LinearLayout zr = new LinearLayout(this);
+        Button zm = new Button(this);
+        zm.setText("Zoom −");
+        zm.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { ed.cellPx = Math.max(4, ed.cellPx * 2 / 3); ed.requestLayout(); ed.invalidate(); }
+        });
+        Button zp = new Button(this);
+        zp.setText("Zoom +");
+        zp.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { ed.cellPx = Math.min(160, ed.cellPx * 3 / 2 + 1); ed.requestLayout(); ed.invalidate(); }
+        });
+        final Button mv = new Button(this);
+        mv.setText("Pintar");
+        mv.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { ed.pan = !ed.pan; mv.setText(ed.pan ? "Mover" : "Pintar"); }
+        });
+        zr.addView(zm, new LinearLayout.LayoutParams(0, -2, 1f));
+        zr.addView(zp, new LinearLayout.LayoutParams(0, -2, 1f));
+        zr.addView(mv, new LinearLayout.LayoutParams(0, -2, 1f));
+        box.addView(zr);
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.addView(ed, new HorizontalScrollView.LayoutParams(-2, -2));
+        box.addView(hsv);
         ScrollView dsv = new ScrollView(this);
         dsv.addView(box);
 

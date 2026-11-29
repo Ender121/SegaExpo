@@ -1,4 +1,6 @@
-# smps-player
+# smps-player — Ender Drive Tool Hack (EndMD TH)
+
+> La app de Android se llama **Ender Drive Tool Hack** (abreviado **EndMD TH**): reproductor SMPS, emulador, visor/editor de VRAM y compositor.
 
 Reproductor de música **SMPS** de Mega Drive en C99. Soporta canciones **SMPS 68k** (Sonic 1) y **SMPS Z80**
 (Sonic 2: punteros little-endian, tempo por acumulador, tabla de flags del Z80) sin emular la CPU Z80: el driver

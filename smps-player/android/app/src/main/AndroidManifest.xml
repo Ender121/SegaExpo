@@ -3,7 +3,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="SMPS Player"
+        android:label="Ender Drive Tool Hack"
         android:theme="@android:style/Theme.Material">
 
         <activity

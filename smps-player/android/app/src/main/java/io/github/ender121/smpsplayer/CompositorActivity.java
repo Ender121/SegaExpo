@@ -28,7 +28,7 @@ import java.io.OutputStream;
 
 /** Compositor SMPS: piano roll por canal (FM1-5, PSG1-3), reproducción con el motor SMPS y exportación a .bin y .asm. */
 public class CompositorActivity extends Activity {
-    private static final int REQ_ASM = 1, REQ_BIN = 2, REQ_OUT_ASM = 3;
+    private static final int REQ_ASM = 1, REQ_BIN = 2, REQ_OUT_ASM = 3, REQ_SONG = 4;
     private final SmpsSong song = new SmpsSong();
     private PianoRollView roll;
     private Spinner inst;
@@ -43,6 +43,8 @@ public class CompositorActivity extends Activity {
     private double stepFrames = 6;
     private final Button[] chBtn = new Button[SmpsSong.CH];
     private boolean updating;
+    private Spinner stepsSpin;
+    private Button loopBtn;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -70,6 +72,7 @@ public class CompositorActivity extends Activity {
         root.setBackgroundColor(0xFF1E1E24);
 
         LinearLayout r1 = new LinearLayout(this);
+        r1.addView(btn("Cargar canción", new View.OnClickListener() { public void onClick(View v) { pick(REQ_SONG); } }), new LinearLayout.LayoutParams(0, -2, 1f));
         r1.addView(btn("Cargar driver .asm", new View.OnClickListener() { public void onClick(View v) { pick(REQ_ASM); } }), new LinearLayout.LayoutParams(0, -2, 1f));
         r1.addView(btn("Exportar .bin", new View.OnClickListener() { public void onClick(View v) { save(REQ_BIN, "cancion.bin"); } }), new LinearLayout.LayoutParams(0, -2, 1f));
         r1.addView(btn("Exportar .asm", new View.OnClickListener() { public void onClick(View v) { save(REQ_OUT_ASM, "cancion.asm"); } }), new LinearLayout.LayoutParams(0, -2, 1f));
@@ -91,7 +94,8 @@ public class CompositorActivity extends Activity {
         });
         r2.addView(bpm, new LinearLayout.LayoutParams(0, -2, 1f));
         r2.addView(label(" Pasos"));
-        Spinner st = spinner(new String[] {"16", "32", "64", "128", "256"}, 2);
+        final Spinner st = spinner(new String[] {"16", "32", "64", "128", "256"}, 2);
+        stepsSpin = st;
         st.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
                 song.steps = 16 << pos;
@@ -120,6 +124,7 @@ public class CompositorActivity extends Activity {
         });
         r3.addView(mv, new LinearLayout.LayoutParams(0, -2, 1f));
         final Button lp = btn("Bucle: sí", null);
+        loopBtn = lp;
         lp.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { song.loop = !song.loop; lp.setText(song.loop ? "Bucle: sí" : "Bucle: no"); }
         });
@@ -333,6 +338,7 @@ public class CompositorActivity extends Activity {
         super.onActivityResult(req, res, data);
         if (res != RESULT_OK || data == null) return;
         if (req == REQ_ASM) { loadAsmFiles(data); return; }
+        if (req == REQ_SONG) { loadSongFile(data.getData()); return; }
         if (data.getData() == null) return;
         Uri uri = data.getData();
         try {
@@ -347,6 +353,58 @@ public class CompositorActivity extends Activity {
         } catch (Exception e) {
             Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
+    }
+
+    /** Carga una canción: .bin SMPS 68k (la exportada por la app o extraída de una ROM) o .asm de canción estilo smps2asm. */
+    private void loadSongFile(Uri uri) {
+        if (uri == null) return;
+        String name = uri.getLastPathSegment();
+        if (name == null) name = "cancion";
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) name = name.substring(slash + 1);
+        try {
+            InputStream in = getContentResolver().openInputStream(uri);
+            if (in == null) throw new Exception("no se pudo abrir");
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            try {
+                byte[] b = new byte[65536]; int n;
+                while ((n = in.read(b)) > 0) { bo.write(b, 0, n); if (bo.size() > 8 << 20) throw new Exception("archivo demasiado grande"); }
+            } finally { in.close(); }
+            byte[] data = bo.toByteArray();
+            boolean text = true;
+            for (int i = 0; i < Math.min(data.length, 4096); i++) if (data[i] == 0) { text = false; break; }
+            if (stop0()) { /* se detuvo la reproducción */ }
+            SmpsSong backup = null;
+            song.clear();
+            String rep = text ? SmpsImport.loadAsm(song, bo.toString("UTF-8"), name) : SmpsImport.loadBin(song, data);
+            if (rep == null) {
+                new AlertDialog.Builder(this).setTitle("No se pudo cargar").setMessage(text
+                        ? "No parece una canción .asm de smps2asm (faltan smpsHeaderStartSong y smpsHeaderFM/PSG). Para cargar instrumentos o el dialecto usa «Cargar driver .asm»."
+                        : "No es un SMPS 68k válido. Las canciones Z80 (S2, S3, S&K) no se leen como .bin: carga su .asm de canción.")
+                        .setPositiveButton("OK", null).show();
+                return;
+            }
+            // reflejar los ajustes en la interfaz
+            bpm.setText(String.valueOf(song.bpm));
+            int idx = 0;
+            while ((16 << idx) < song.steps && idx < 4) idx++;
+            updating = false;
+            stepsSpin.setSelection(idx);
+            song.steps = 16 << idx;
+            loopBtn.setText(song.loop ? "Bucle: sí" : "Bucle: no");
+            selectChannel(roll.ch);
+            roll.scrollToChannel();
+            roll.invalidate();
+            info.setText("Canción cargada: " + name);
+            new AlertDialog.Builder(this).setTitle("Canción cargada").setMessage(rep.trim()).setPositiveButton("OK", null).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private boolean stop0() {
+        if (playing) { stop(); return true; }
+        return false;
     }
 
     private void loadAsmFiles(Intent data) {

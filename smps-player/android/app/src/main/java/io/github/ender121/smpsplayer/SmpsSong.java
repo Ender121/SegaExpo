@@ -33,6 +33,7 @@ final class SmpsSong {
     int driverVer = 3;                     // dialecto de la cabecera del ASM exportado (1, 2 o 3), deducido del driver cargado
     int targetVer = 3;                     // versión real del driver destino (S&K = 4), solo informativa
     String driverName = "";
+    boolean dedupe = true;                 // al cargar instrumentos de un .asm: omitir los repetidos
 
     @SuppressWarnings("unchecked")
     SmpsSong() {
@@ -74,6 +75,17 @@ final class SmpsSong {
                 new int[] {10, 6, 10, 6}, new int[] {5, 4, 5, 4}, new int[] {6, 6, 6, 6}, new int[] {6, 6, 6, 6}, new int[] {30, 12, 34, 8}));
         voices.add(makeVoice("Organo", 7, 2, Z, new int[] {1, 2, 4, 8}, Z, new int[] {31, 31, 31, 31}, Z, Z, Z, Z,
                 new int[] {9, 9, 9, 9}, new int[] {30, 36, 42, 48}));
+    }
+
+    /** Vacía la canción (notas, instrumentos añadidos y ajustes) para cargar otra. */
+    void clear() {
+        for (List<Note> l : notes) l.clear();
+        voices.clear();
+        addPresets();
+        java.util.Arrays.fill(voice, 0);
+        java.util.Arrays.fill(vol, 0);
+        java.util.Arrays.fill(env, 1);
+        steps = 64; bpm = 120; loop = true;
     }
 
     int minPitch(int ch) { return ch < 5 ? 24 : 48; }
@@ -360,7 +372,7 @@ final class SmpsSong {
                                 Voice v = makeVoice("ASM " + (voices.size() + 1), alg & 7, fb & 7, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9]);
                                 boolean same = false;
                                 for (Voice o : voices) if (java.util.Arrays.equals(o.b, v.b)) same = true;
-                                if (same) dup++; else { voices.add(v); added++; }
+                                if (same && dedupe) dup++; else { voices.add(v); added++; }
                             }
                             f = new int[10][];
                         }

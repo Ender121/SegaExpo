@@ -1,0 +1,345 @@
+package io.github.ender121.smpsplayer;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioTrack;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Process;
+import android.text.InputType;
+import android.view.View;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.SeekBar;
+import android.widget.Spinner;
+import android.widget.TextView;
+import android.widget.Toast;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+
+/** Compositor SMPS: piano roll por canal (FM1-5, PSG1-3), reproducción con el motor SMPS y exportación a .bin y .asm. */
+public class CompositorActivity extends Activity {
+    private static final int REQ_ASM = 1, REQ_BIN = 2, REQ_OUT_ASM = 3;
+    private final SmpsSong song = new SmpsSong();
+    private PianoRollView roll;
+    private Spinner inst;
+    private TextView info;
+    private SeekBar volBar;
+    private EditText bpm;
+    private Button playBtn;
+    private volatile boolean running;
+    private Thread audio;
+    private final Handler ui = new Handler();
+    private long startNanos;
+    private double stepFrames = 6;
+    private final Button[] chBtn = new Button[SmpsSong.CH];
+    private boolean updating;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        int sr = AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC);
+        if (sr < 8000) sr = 48000;
+        Native.picoClose();
+        Native.init(sr);
+        buildUi();
+        refreshInst();
+    }
+
+    private Button btn(String t, View.OnClickListener l) {
+        Button x = new Button(this);
+        x.setText(t);
+        x.setAllCaps(false);
+        x.setMinWidth(0); x.setMinimumWidth(0);
+        x.setOnClickListener(l);
+        return x;
+    }
+
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(0xFF1E1E24);
+
+        LinearLayout r1 = new LinearLayout(this);
+        r1.addView(btn("Cargar driver .asm", new View.OnClickListener() { public void onClick(View v) { pick(REQ_ASM); } }), new LinearLayout.LayoutParams(0, -2, 1f));
+        r1.addView(btn("Exportar .bin", new View.OnClickListener() { public void onClick(View v) { save(REQ_BIN, "cancion.bin"); } }), new LinearLayout.LayoutParams(0, -2, 1f));
+        r1.addView(btn("Exportar .asm", new View.OnClickListener() { public void onClick(View v) { save(REQ_OUT_ASM, "cancion.asm"); } }), new LinearLayout.LayoutParams(0, -2, 1f));
+        root.addView(r1);
+
+        LinearLayout r2 = new LinearLayout(this);
+        r2.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        playBtn = btn("▶ Reproducir", new View.OnClickListener() { public void onClick(View v) { toggle(); } });
+        r2.addView(playBtn, new LinearLayout.LayoutParams(0, -2, 2f));
+        TextView lb = label("BPM");
+        r2.addView(lb);
+        bpm = new EditText(this);
+        bpm.setInputType(InputType.TYPE_CLASS_NUMBER);
+        bpm.setText("120");
+        bpm.setTextColor(0xFFFFFFFF);
+        bpm.setSingleLine(true);
+        bpm.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            public void onFocusChange(View v, boolean f) { if (!f) applyBpm(); }
+        });
+        r2.addView(bpm, new LinearLayout.LayoutParams(0, -2, 1f));
+        r2.addView(label(" Pasos"));
+        Spinner st = spinner(new String[] {"16", "32", "64", "128", "256"}, 2);
+        st.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                song.steps = 16 << pos;
+                roll.invalidate();
+            }
+            public void onNothingSelected(AdapterView<?> p) {}
+        });
+        r2.addView(st, new LinearLayout.LayoutParams(0, -2, 1.3f));
+        r2.addView(label(" Nota"));
+        final int[] lens = {1, 2, 3, 4, 6, 8, 12, 16};
+        Spinner ln = spinner(new String[] {"1/16", "2", "3", "4 (1/4)", "6", "8", "12", "16 (1c)"}, 1);
+        ln.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { roll.len = lens[pos]; }
+            public void onNothingSelected(AdapterView<?> p) {}
+        });
+        r2.addView(ln, new LinearLayout.LayoutParams(0, -2, 1.6f));
+        root.addView(r2);
+
+        LinearLayout r3 = new LinearLayout(this);
+        r3.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        r3.addView(btn("Zoom −", new View.OnClickListener() { public void onClick(View v) { roll.zoom(1 / 1.3f); } }), new LinearLayout.LayoutParams(0, -2, 1f));
+        r3.addView(btn("Zoom +", new View.OnClickListener() { public void onClick(View v) { roll.zoom(1.3f); } }), new LinearLayout.LayoutParams(0, -2, 1f));
+        final Button mv = btn("Dibujar", null);
+        mv.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { roll.pan = !roll.pan; mv.setText(roll.pan ? "Mover" : "Dibujar"); }
+        });
+        r3.addView(mv, new LinearLayout.LayoutParams(0, -2, 1f));
+        final Button lp = btn("Bucle: sí", null);
+        lp.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { song.loop = !song.loop; lp.setText(song.loop ? "Bucle: sí" : "Bucle: no"); }
+        });
+        r3.addView(lp, new LinearLayout.LayoutParams(0, -2, 1f));
+        r3.addView(btn("Borrar canal", new View.OnClickListener() {
+            public void onClick(View v) { song.notes[roll.ch].clear(); roll.invalidate(); }
+        }), new LinearLayout.LayoutParams(0, -2, 1.2f));
+        root.addView(r3);
+
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        LinearLayout chs = new LinearLayout(this);
+        for (int i = 0; i < SmpsSong.CH; i++) {
+            final int c = i;
+            chBtn[i] = btn(SmpsSong.NAMES[i], new View.OnClickListener() { public void onClick(View v) { selectChannel(c); } });
+            chs.addView(chBtn[i], new LinearLayout.LayoutParams(-2, -2));
+        }
+        hs.addView(chs);
+        root.addView(hs);
+
+        LinearLayout r4 = new LinearLayout(this);
+        r4.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        r4.addView(label("Instrumento"));
+        inst = new Spinner(this);
+        r4.addView(inst, new LinearLayout.LayoutParams(0, -2, 2f));
+        r4.addView(label(" Vol"));
+        volBar = new SeekBar(this);
+        volBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int v, boolean user) { if (user) { song.vol[roll.ch] = v; } }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        r4.addView(volBar, new LinearLayout.LayoutParams(0, -2, 2f));
+        root.addView(r4);
+
+        info = label("Toca la rejilla para poner/quitar notas. «Cargar driver .asm» añade los instrumentos del driver y elige el dialecto del .asm.");
+        info.setTextSize(11);
+        root.addView(info);
+
+        roll = new PianoRollView(this, song);
+        root.addView(roll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        setContentView(root);
+        selectChannel(0);
+    }
+
+    private TextView label(String t) {
+        TextView x = new TextView(this);
+        x.setText(t);
+        x.setTextColor(0xFFCCCCDD);
+        return x;
+    }
+
+    private Spinner spinner(String[] items, int sel) {
+        Spinner s = new Spinner(this);
+        ArrayAdapter<String> a = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items);
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        s.setAdapter(a);
+        s.setSelection(sel);
+        return s;
+    }
+
+    private void selectChannel(int c) {
+        roll.ch = c;
+        for (int i = 0; i < SmpsSong.CH; i++) chBtn[i].setAlpha(i == c ? 1f : 0.55f);
+        roll.scrollToChannel();
+        refreshInst();
+        volBar.setMax(c < 5 ? 127 : 15);
+        volBar.setProgress(song.vol[c]);
+    }
+
+    private void refreshInst() {
+        updating = true;
+        final int c = roll.ch;
+        String[] items;
+        if (c < 5) {
+            items = new String[song.voices.size()];
+            for (int i = 0; i < items.length; i++) items[i] = String.format("%02X  %s", i, song.voices.get(i).name);
+        } else {
+            items = new String[9];
+            for (int i = 0; i < 9; i++) items[i] = "Envolvente " + (i + 1);
+        }
+        ArrayAdapter<String> a = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items);
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        inst.setAdapter(a);
+        inst.setSelection(c < 5 ? Math.min(song.voice[c], items.length - 1) : song.env[c - 5] - 1);
+        inst.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                if (updating) { updating = false; return; }
+                if (roll.ch < 5) song.voice[roll.ch] = pos; else song.env[roll.ch - 5] = pos + 1;
+            }
+            public void onNothingSelected(AdapterView<?> p) {}
+        });
+    }
+
+    private void applyBpm() {
+        try { song.bpm = Math.max(30, Math.min(400, Integer.parseInt(bpm.getText().toString().trim()))); } catch (NumberFormatException e) { song.bpm = 120; }
+        bpm.setText(String.valueOf(song.bpm));
+    }
+
+    /* ---------- reproducción ---------- */
+
+    private void toggle() {
+        if (running) { stop(); return; }
+        applyBpm();
+        bpm.clearFocus();
+        byte[] d = song.toBinary();
+        if (Native.loadSong(d) != 0) { Toast.makeText(this, "No se pudo cargar la canción.", Toast.LENGTH_SHORT).show(); return; }
+        int[] tm = song.timing68k();
+        stepFrames = (tm[1] + 1.0) * tm[0];
+        running = true;
+        playBtn.setText("■ Detener");
+        startNanos = System.nanoTime();
+        audio = new Thread(new Runnable() { public void run() { audioLoop(); } }, "composer-audio");
+        audio.start();
+        ui.post(tick);
+    }
+
+    private void stop() {
+        running = false;
+        playBtn.setText("▶ Reproducir");
+        roll.play = -1;
+        roll.invalidate();
+    }
+
+    private final Runnable tick = new Runnable() {
+        public void run() {
+            if (!running) return;
+            double frames = (System.nanoTime() - startNanos) / 1e9 * 60.0;
+            double step = frames / stepFrames;
+            roll.play = (float) (song.loop ? step % song.steps : Math.min(step, song.steps));
+            roll.invalidate();
+            ui.postDelayed(this, 33);
+        }
+    };
+
+    private void audioLoop() {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
+        int sr = AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC);
+        if (sr < 8000) sr = 48000;
+        final int frames = 1024;
+        int min = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
+        AudioTrack track = new AudioTrack(AudioManager.STREAM_MUSIC, sr, AudioFormat.CHANNEL_OUT_STEREO,
+                AudioFormat.ENCODING_PCM_16BIT, Math.max(min * 2, frames * 16), AudioTrack.MODE_STREAM);
+        short[] buf = new short[frames * 2];
+        int tail = 0;
+        try {
+            track.play();
+            while (running) {
+                Native.render(buf, frames);
+                track.write(buf, 0, buf.length);
+                if (Native.finished() && ++tail > sr / frames) {
+                    runOnUiThread(new Runnable() { public void run() { stop(); } });
+                    break;
+                }
+            }
+        } finally {
+            try { track.stop(); } catch (IllegalStateException ignored) {}
+            track.release();
+        }
+    }
+
+    /* ---------- archivos ---------- */
+
+    private void pick(int req) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        startActivityForResult(i, req);
+    }
+
+    private void save(int req, String name) {
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/octet-stream");
+        i.putExtra(Intent.EXTRA_TITLE, name);
+        startActivityForResult(i, req);
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        try {
+            if (req == REQ_ASM) {
+                InputStream in = getContentResolver().openInputStream(uri);
+                if (in == null) throw new Exception("no se pudo abrir");
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                try {
+                    byte[] b = new byte[65536]; int n;
+                    while ((n = in.read(b)) > 0) { bo.write(b, 0, n); if (bo.size() > 8 << 20) throw new Exception("archivo demasiado grande"); }
+                } finally { in.close(); }
+                String name = uri.getLastPathSegment();
+                int added = song.loadDriverAsm(bo.toString("UTF-8"), name == null ? "driver.asm" : name);
+                refreshInst();
+                String m = "Driver cargado: dialecto SMPS " + (song.driverVer == 1 ? "S1" : song.driverVer == 2 ? "S2" : "S3/S&K")
+                        + ", instrumentos añadidos: " + added;
+                info.setText(m);
+                new AlertDialog.Builder(this).setTitle("Driver .asm").setMessage(m + "\n\nEl .asm que exportes usará sus macros (smpsHeaderStartSong, smpsSetvoice, smpsVc…): inclúyelo junto al driver para ensamblarlo.").setPositiveButton("OK", null).show();
+            } else if (req == REQ_BIN || req == REQ_OUT_ASM) {
+                applyBpm();
+                byte[] out = req == REQ_BIN ? song.toBinary() : song.toAsm("Cancion").getBytes("UTF-8");
+                OutputStream os = getContentResolver().openOutputStream(uri);
+                if (os == null) throw new Exception("no se pudo escribir");
+                try { os.write(out); } finally { os.close(); }
+                Toast.makeText(this, "Guardado (" + out.length + " bytes)", Toast.LENGTH_SHORT).show();
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (running) stop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        running = false;
+    }
+}

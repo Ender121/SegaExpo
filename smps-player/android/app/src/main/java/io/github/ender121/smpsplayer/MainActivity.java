@@ -155,6 +155,15 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(emu);
+        Button comp = new Button(this);
+        comp.setText("Compositor SMPS");
+        comp.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                pauseAudio();
+                startActivity(new Intent(MainActivity.this, CompositorActivity.class));
+            }
+        });
+        root.addView(comp);
         setContentView(root);
     }
 

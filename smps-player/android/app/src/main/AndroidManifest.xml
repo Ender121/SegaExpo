@@ -21,6 +21,10 @@
             android:screenOrientation="landscape"
             android:exported="false" />
         <activity
+            android:name=".CompositorActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false" />
+        <activity
             android:name=".VramActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false" />

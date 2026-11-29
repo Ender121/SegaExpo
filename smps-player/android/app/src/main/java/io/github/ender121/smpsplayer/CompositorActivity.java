@@ -286,6 +286,7 @@ public class CompositorActivity extends Activity {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
+        if (req == REQ_ASM) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);   // driver + varias canciones a la vez
         startActivityForResult(i, req);
     }
 
@@ -300,25 +301,12 @@ public class CompositorActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        if (res != RESULT_OK || data == null) return;
+        if (req == REQ_ASM) { loadAsmFiles(data); return; }
+        if (data.getData() == null) return;
         Uri uri = data.getData();
         try {
-            if (req == REQ_ASM) {
-                InputStream in = getContentResolver().openInputStream(uri);
-                if (in == null) throw new Exception("no se pudo abrir");
-                ByteArrayOutputStream bo = new ByteArrayOutputStream();
-                try {
-                    byte[] b = new byte[65536]; int n;
-                    while ((n = in.read(b)) > 0) { bo.write(b, 0, n); if (bo.size() > 8 << 20) throw new Exception("archivo demasiado grande"); }
-                } finally { in.close(); }
-                String name = uri.getLastPathSegment();
-                int added = song.loadDriverAsm(bo.toString("UTF-8"), name == null ? "driver.asm" : name);
-                refreshInst();
-                String m = "Driver cargado: dialecto SMPS " + (song.driverVer == 1 ? "S1" : song.driverVer == 2 ? "S2" : "S3/S&K")
-                        + ", instrumentos añadidos: " + added;
-                info.setText(m);
-                new AlertDialog.Builder(this).setTitle("Driver .asm").setMessage(m + "\n\nEl .asm que exportes usará sus macros (smpsHeaderStartSong, smpsSetvoice, smpsVc…): inclúyelo junto al driver para ensamblarlo.").setPositiveButton("OK", null).show();
-            } else if (req == REQ_BIN || req == REQ_OUT_ASM) {
+            if (req == REQ_BIN || req == REQ_OUT_ASM) {
                 applyBpm();
                 byte[] out = req == REQ_BIN ? song.toBinary() : song.toAsm("Cancion").getBytes("UTF-8");
                 OutputStream os = getContentResolver().openOutputStream(uri);
@@ -329,6 +317,38 @@ public class CompositorActivity extends Activity {
         } catch (Exception e) {
             Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void loadAsmFiles(Intent data) {
+        java.util.List<Uri> uris = new java.util.ArrayList<Uri>();
+        if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
+        else if (data.getData() != null) uris.add(data.getData());
+        StringBuilder all = new StringBuilder();
+        for (Uri uri : uris) {
+            String name = uri.getLastPathSegment();
+            if (name == null) name = "archivo.asm";
+            int slash = name.lastIndexOf('/');
+            if (slash >= 0) name = name.substring(slash + 1);
+            try {
+                InputStream in = getContentResolver().openInputStream(uri);
+                if (in == null) throw new Exception("no se pudo abrir");
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                try {
+                    byte[] b = new byte[65536]; int n;
+                    while ((n = in.read(b)) > 0) { bo.write(b, 0, n); if (bo.size() > 16 << 20) throw new Exception("archivo demasiado grande"); }
+                } finally { in.close(); }
+                String text = bo.toString("UTF-8");
+                if (text.indexOf('\u0000') >= 0) throw new Exception("no parece un archivo de texto (.asm)");
+                all.append(song.loadDriverAsm(text, name)).append("\n");
+            } catch (Exception e) {
+                all.append("Archivo: ").append(name).append("\nError: ").append(e.getMessage()).append("\n\n");
+            }
+        }
+        refreshInst();
+        info.setText("Driver cargado: " + (song.driverName.length() > 0 ? song.driverName : "(sin dialecto)") + ", instrumentos: " + song.voices.size());
+        new AlertDialog.Builder(this).setTitle("Driver .asm").setMessage(all.toString().trim()
+                + "\n\nEl .asm que exportes usa las macros de ese dialecto (smpsHeaderStartSong, smpsHeaderFM, smpsSetvoice, smpsVc…): ensámblalo junto con su _smps2asm_inc.asm.")
+                .setPositiveButton("OK", null).show();
     }
 
     @Override

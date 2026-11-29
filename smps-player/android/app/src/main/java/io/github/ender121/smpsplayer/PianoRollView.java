@@ -21,6 +21,8 @@ final class PianoRollView extends View {
     private final RectF r = new RectF();
     private float downX, downY, lastX, lastY;
     private boolean moved;
+    private SmpsSong.Note resizing;       // nota cuyo borde derecho se arrastra
+    private SmpsSong.Note tapped;         // nota tocada en el cuerpo (se borra al soltar si no se movió)
 
     PianoRollView(Context c, SmpsSong s) {
         super(c);
@@ -93,6 +95,9 @@ final class PianoRollView extends View {
             cv.drawRoundRect(r, 4 * density, 4 * density, p);
             p.setAlpha(255);
             p.setStyle(Paint.Style.FILL);
+            p.setColor(0x99FFFFFF);                      // asa de redimensionado en el borde derecho
+            float hw = Math.min(5 * density, (x + n.len * cellW - 1 - Math.max(x, keyW)) / 3);
+            cv.drawRect(x + n.len * cellW - 1 - hw, y + 3 * density, x + n.len * cellW - 1 - 1, y + rowH - 3 * density, p);
         }
         // cabecera con números de compás
         p.setColor(0xFF15151A);
@@ -125,14 +130,43 @@ final class PianoRollView extends View {
         cv.drawRect(0, 0, keyW, headH, p);
     }
 
+    /** Nota bajo el punto (x, y) y si el toque cae en su borde derecho (zona de redimensionado). */
+    private SmpsSong.Note noteAt(float x, float y, boolean[] edge) {
+        if (x < keyW || y < headH) return null;
+        float fs = (x - keyW + offX) / cellW;
+        int pitch = song.maxPitch(ch) - (int) ((y - headH + offY) / rowH);
+        for (SmpsSong.Note n : song.notes[ch]) {
+            if (n.pitch != pitch || fs < n.step || fs >= n.step + n.len) continue;
+            float wpx = n.len * cellW;
+            float zone = Math.min(22 * density, wpx * 0.45f);
+            edge[0] = (n.step + n.len - fs) * cellW <= zone;
+            return n;
+        }
+        return null;
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         switch (e.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_DOWN: {
                 downX = lastX = e.getX(); downY = lastY = e.getY(); moved = false;
+                resizing = null; tapped = null;
+                if (!pan) {
+                    boolean[] edge = new boolean[1];
+                    SmpsSong.Note n = noteAt(e.getX(), e.getY(), edge);
+                    if (n != null) { if (edge[0]) resizing = n; else tapped = n; }
+                }
                 return true;
+            }
             case MotionEvent.ACTION_MOVE:
                 if (Math.abs(e.getX() - downX) > 12 * density || Math.abs(e.getY() - downY) > 12 * density) moved = true;
+                if (resizing != null) {                   // arrastrar el borde: cambia la duración (en pasos)
+                    float fs = (e.getX() - keyW + offX) / cellW;
+                    int nl = Math.round(fs - resizing.step);
+                    nl = Math.max(1, Math.min(nl, song.steps - resizing.step));
+                    if (nl != resizing.len) { resizing.len = nl; invalidate(); }
+                    return true;
+                }
                 if (pan || moved) {                       // arrastrar desplaza (también en modo dibujar, si el dedo se mueve)
                     offX -= e.getX() - lastX; offY -= e.getY() - lastY;
                     clamp(); invalidate();
@@ -140,7 +174,12 @@ final class PianoRollView extends View {
                 lastX = e.getX(); lastY = e.getY();
                 return true;
             case MotionEvent.ACTION_UP:
-                if (!moved && !pan) tap(e.getX(), e.getY());
+                if (resizing != null) {
+                    if (!moved) { len = resizing.len; }   // tocar el borde sin arrastrar: usa esa duración para las notas nuevas
+                    song.trimOverlaps(ch, resizing);
+                    resizing = null;
+                    invalidate();
+                } else if (!moved && !pan) tap(e.getX(), e.getY());
                 return true;
             default:
                 return true;

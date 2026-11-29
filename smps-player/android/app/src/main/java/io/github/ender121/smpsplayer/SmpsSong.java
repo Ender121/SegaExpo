@@ -30,7 +30,8 @@ final class SmpsSong {
     final int[] env = {1, 1, 1};           // envolvente PSG (1..9)
     int steps = 64, bpm = 120;
     boolean loop = true;
-    int driverVer = 3;                     // dialecto del ASM exportado (1, 2 o 3), deducido del driver cargado
+    int driverVer = 3;                     // dialecto de la cabecera del ASM exportado (1, 2 o 3), deducido del driver cargado
+    int targetVer = 3;                     // versión real del driver destino (S&K = 4), solo informativa
     String driverName = "";
 
     @SuppressWarnings("unchecked")
@@ -86,6 +87,15 @@ final class SmpsSong {
             if (n.step < step + len && n.step + n.len > step) l.remove(i);
         }
         l.add(new Note(step, len, pitch));
+    }
+
+    /** Tras redimensionar una nota, se quita lo que quede tapado por ella (los canales son monofónicos). */
+    void trimOverlaps(int ch, Note keep) {
+        List<Note> l = notes[ch];
+        for (int i = l.size() - 1; i >= 0; i--) {
+            Note n = l.get(i);
+            if (n != keep && n.step < keep.step + keep.len && n.step + n.len > keep.step) l.remove(i);
+        }
     }
 
     Note find(int ch, int step, int pitch) {
@@ -185,17 +195,29 @@ final class SmpsSong {
 
     private static String hex(int v) { return String.format(Locale.US, "$%02X", v & 255); }
 
+    /**
+     * Pitch con el que se nombra la nota en el ASM. FM: la nota nC0 = $81 es el mismo número que en el binario (MIDI 12).
+     * PSG: el byte del binario es 0x81 + (midi - 48), así que el nombre es el de MIDI - 36; los drivers S3/S&K
+     * tienen la tabla de PSG desplazada 12 semitonos (psgdelta en _smps2asm_inc.asm), de ahí el +12.
+     */
+    private int asmPitch(int ch, int midi) {
+        if (ch < 5) return midi;
+        return Math.max(12, midi - 36 + (driverVer >= 3 ? 12 : 0));
+    }
+
     /** ASM con las macros del driver (smpsHeaderStartSong, smpsHeaderFM, smpsSetvoice…); se ensambla con el driver cargado. */
     String toAsm(String name) {
         int[] tm = timing68k();
         int tps = tm[0];
-        int tempo = driverVer >= 2 ? tempoZ80(tps) : tm[1];
+        int t2 = tempoZ80(tps);
+        // S1: contador de cuadros; S2: acumulador (tempo/256 ticks por cuadro); S3/S&K: el mismo acumulador con el byte invertido (256 - n)
+        int tempo = driverVer >= 3 ? Math.max(1, Math.min(255, 256 - t2)) : driverVer == 2 ? t2 : tm[1];
         StringBuilder s = new StringBuilder();
         s.append("; Generado por Ender Drive Tool Hack (EndMD TH)\n");
         if (driverName.length() > 0) s.append("; Driver: ").append(driverName).append("\n");
         s.append("; Rejilla: 1 paso = 1/16 = ").append(tps).append(" ticks. Notas con la octava de la tabla de notas del driver.\n\n");
         s.append(name).append("_Header:\n");
-        s.append("\tsmpsHeaderStartSong ").append(driverVer).append("\n");
+        s.append("\tsmpsHeaderStartSong ").append(Math.min(driverVer, 3)).append("\n");
         s.append("\tsmpsHeaderVoice     ").append(name).append("_Voices\n");
         s.append("\tsmpsHeaderChan      $06, $03\n");
         s.append("\tsmpsHeaderTempo     $01, ").append(hex(tempo)).append("\n\n");
@@ -218,7 +240,7 @@ final class SmpsSong {
             for (Note n : l) {
                 if (n.step >= steps) break;
                 if (n.step > cur) { items.add("nRst"); items.add(hex((n.step - cur) * tps)); }
-                items.add(noteName(n.pitch)); items.add(hex(Math.min(n.len, steps - n.step) * tps));
+                items.add(noteName(asmPitch(ch, n.pitch))); items.add(hex(Math.min(n.len, steps - n.step) * tps));
                 cur = n.step + n.len;
             }
             if (cur < steps) { items.add("nRst"); items.add(hex((steps - cur) * tps)); }
@@ -267,24 +289,52 @@ final class SmpsSong {
 
     /* ---------- driver ASM ---------- */
 
-    /** Lee un .asm de driver/canción: deduce el dialecto y añade los instrumentos smpsVc* que encuentre. Devuelve cuántos añadió. */
-    int loadDriverAsm(String text, String fileName) {
-        driverName = fileName;
-        Matcher m = Pattern.compile("SonicDriverVer\\s*(?:=|equ)\\s*(\\d)", Pattern.CASE_INSENSITIVE).matcher(text);
-        if (m.find()) driverVer = Integer.parseInt(m.group(1));
-        else if (text.contains("smpsHeaderStartSong")) {
-            Matcher h = Pattern.compile("smpsHeaderStartSong\\s+(\\d)").matcher(text);
-            if (h.find()) driverVer = Integer.parseInt(h.group(1));
+    /**
+     * Lee un .asm del driver o de una canción y devuelve un informe. Qué aprovecha:
+     *  - el dialecto (S1/S2/S3/S&K): de «SonicDriverVer = N», de «smpsHeaderStartSong N» o del rótulo del driver;
+     *  - los instrumentos escritos con las macros smpsVcAlgorithm … smpsVcTotalLevel (los de las canciones).
+     * El driver Z80 en sí («Z80 Sound Driver.asm») y _smps2asm_inc.asm no traen instrumentos: sirven solo para el dialecto.
+     */
+    String loadDriverAsm(String text, String fileName) {
+        String[] lines = text.split("\\r\\n|\\r|\\n");
+        StringBuilder rep = new StringBuilder("Archivo: ").append(fileName).append("\n");
+        boolean macroDefs = false, songHeader = false;
+        int ver = 0, fromWhat = 0;
+        Pattern verP = Pattern.compile("^\\s*SonicDriverVer\\s*(?:=|equ|set)\\s*(\\d+)", Pattern.CASE_INSENSITIVE);
+        Pattern hdrP = Pattern.compile("^\\s*smpsHeaderStartSong\\s+(\\d+)", Pattern.CASE_INSENSITIVE);
+        for (String raw : lines) {
+            String l = stripComment(raw);
+            if (l.trim().isEmpty()) continue;
+            Matcher m = verP.matcher(l);
+            if (m.find()) { ver = Integer.parseInt(m.group(1)); fromWhat = 1; break; }
+            if (l.matches("(?i)^\\s*smpsHeaderStartSong\\s+macro\\b.*")) macroDefs = true;
+            m = hdrP.matcher(l);
+            if (m.find() && fromWhat == 0) { ver = Integer.parseInt(m.group(1)); fromWhat = 2; songHeader = true; }
         }
-        int added = 0;
+        String up = text.length() > 4000 ? text.substring(0, 4000).toUpperCase(Locale.US) : text.toUpperCase(Locale.US);
+        if (fromWhat == 0) {
+            if (up.contains("SONIC&K") || up.contains("SONIC & KNUCKLES") || up.contains("SONIC 3") || up.contains("TYPE 2")) { ver = 4; fromWhat = 3; }
+            else if (up.contains("SONIC 2") || up.contains("Z80 TYPE 1")) { ver = 2; fromWhat = 3; }
+            else if (up.contains("SMPS 68K") || up.contains("SONIC 1")) { ver = 1; fromWhat = 3; }
+        }
+        if (ver > 0) {
+            targetVer = ver;
+            driverVer = Math.max(1, Math.min(3, ver));     // las cabeceras de S3 y S&K usan smpsHeaderStartSong 3
+            driverName = fileName;
+        }
+        int added = 0, dup = 0;
         int alg = 0, fb = 0;
         int[][] f = new int[10][];
         String[] keys = {"Detune", "CoarseFreq", "RateScale", "AttackRate", "AmpMod", "DecayRate1", "DecayRate2", "DecayLevel", "ReleaseRate", "TotalLevel"};
-        for (String raw : text.split("\\r?\\n")) {
-            String line = raw.split(";")[0].trim();
-            if (!line.startsWith("smpsVc")) continue;
+        for (String raw : lines) {
+            String line = stripComment(raw).trim();
+            int sp = line.indexOf("smpsVc");
+            if (sp < 0) continue;
+            line = line.substring(sp);
             String[] p = line.split("\\s+", 2);
             String macro = p[0].substring(6);
+            if (macro.equals("Algorithm") || macro.equals("Feedback")) { /* se tratan abajo */ }
+            if (p.length > 1 && p[1].trim().toLowerCase(Locale.US).startsWith("macro")) continue;   // definición de la macro, no un uso
             String[] a = p.length > 1 ? p[1].split(",") : new String[0];
             if (macro.equals("Algorithm") && a.length > 0) { alg = num(a[0]); f = new int[10][]; }
             else if (macro.equals("Feedback") && a.length > 0) fb = num(a[0]);
@@ -296,16 +346,34 @@ final class SmpsSong {
                             boolean ok = true;
                             for (int[] x : f) if (x == null) ok = false;
                             if (ok) {
-                                Voice v = makeVoice("ASM " + (added + 1), alg & 7, fb & 7, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9]);
-                                voices.add(v);
-                                added++;
+                                Voice v = makeVoice("ASM " + (voices.size() + 1), alg & 7, fb & 7, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9]);
+                                boolean same = false;
+                                for (Voice o : voices) if (java.util.Arrays.equals(o.b, v.b)) same = true;
+                                if (same) dup++; else { voices.add(v); added++; }
                             }
                             f = new int[10][];
                         }
                     }
             }
         }
-        return added;
+        String kind = songHeader ? "canción" : fromWhat == 1 ? "ensamblado principal del juego (define SonicDriverVer)" : macroDefs ? "macros smps2asm (_smps2asm_inc.asm)" : (text.length() > 60000 && up.contains("DRIVER")) ? "driver de sonido" : "otro";
+        rep.append("Tipo: ").append(kind).append("\n");
+        if (ver > 0)
+            rep.append("Dialecto: ").append(ver == 1 ? "S1" : ver == 2 ? "S2" : ver == 3 ? "S3" : "S&K").append(" (cabecera smpsHeaderStartSong ")
+               .append(driverVer).append(fromWhat == 1 ? ", de SonicDriverVer" : fromWhat == 2 ? ", de la cabecera de la canción" : ", por el rótulo del driver").append(")\n");
+        else rep.append("Dialecto: no se pudo deducir; se mantiene ").append(driverVer == 1 ? "S1" : driverVer == 2 ? "S2" : "S3/S&K").append("\n");
+        rep.append("Instrumentos añadidos: ").append(added);
+        if (dup > 0) rep.append(" (").append(dup).append(" repetidos omitidos)");
+        rep.append("\n");
+        if (added == 0 && dup == 0)
+            rep.append("Este archivo no contiene instrumentos (smpsVc…). Es normal con el driver o con _smps2asm_inc.asm: ")
+               .append("para traer instrumentos carga también una canción .asm (por ejemplo Sound/Music/*.asm de la desensambladura).\n");
+        return rep.toString();
+    }
+
+    private static String stripComment(String raw) {
+        int i = raw.indexOf(';');
+        return i < 0 ? raw : raw.substring(0, i);
     }
 
     private static int num(String s) {
@@ -313,7 +381,9 @@ final class SmpsSong {
         try {
             if (s.startsWith("$")) return Integer.parseInt(s.substring(1), 16);
             if (s.startsWith("%")) return Integer.parseInt(s.substring(1), 2);
-            if (s.startsWith("0x")) return Integer.parseInt(s.substring(2), 16);
+            if (s.startsWith("0x") || s.startsWith("0X")) return Integer.parseInt(s.substring(2), 16);
+            if (s.endsWith("h") || s.endsWith("H")) return Integer.parseInt(s.substring(0, s.length() - 1), 16);   // sintaxis Z80 (04h)
+            if (s.endsWith("b") || s.endsWith("B")) { String t = s.substring(0, s.length() - 1); if (t.matches("[01]+")) return Integer.parseInt(t, 2); }
             return Integer.parseInt(s);
         } catch (NumberFormatException e) { return 0; }
     }

@@ -244,11 +244,23 @@ public class VramActivity extends Activity {
     private void saveRom() {
         if (SpriteSession.rom == null) { Toast.makeText(this, "No hay ROM cargada.", Toast.LENGTH_SHORT).show(); return; }
         if (SpriteSession.cur.isEmpty()) { Toast.makeText(this, "Todavía no editaste ninguna baldosa.", Toast.LENGTH_SHORT).show(); return; }
-        pending = SpriteSession.patchRom();
-        if (pending.patched == 0) {
+        final android.app.ProgressDialog pd = android.app.ProgressDialog.show(this, "Guardar ROM modificada", "Buscando los gráficos en la ROM…", true, false);
+        new Thread(new Runnable() {
+            public void run() {
+                final SpriteSession.Result res = SpriteSession.patchRom();
+                runOnUiThread(new Runnable() {
+                    public void run() { pd.dismiss(); pending = res; askSave(); }
+                });
+            }
+        }, "patch-rom").start();
+    }
+
+    private void askSave() {
+        if (pending.patched + pending.nemTiles == 0) {
             new AlertDialog.Builder(this).setTitle("No se puede guardar")
-                    .setMessage("No encontré el dibujo original de las baldosas editadas en la ROM (sin coincidencia: " + pending.notFound
-                            + ", ambiguas: " + pending.ambiguous + "). Suele pasar con arte comprimido (Nemesis, Kosinski…): ese solo se puede editar en la sesión.")
+                    .setMessage("No pude llevar las baldosas editadas a la ROM (sin coincidencia: " + pending.notFound
+                            + ", ambiguas: " + pending.ambiguous + ", sin sitio o sin referencias: " + pending.noFit
+                            + "). Puede ser arte con otra compresión (Kosinski, Enigma…) o que el dibujo en pantalla no sea el de la ROM (efectos, paleta).")
                     .setPositiveButton("OK", null).show();
             return;
         }
@@ -269,8 +281,9 @@ public class VramActivity extends Activity {
             if (os == null) throw new Exception("no se pudo escribir");
             try { os.write(pending.rom); } finally { os.close(); }
             new AlertDialog.Builder(this).setTitle("ROM guardada")
-                    .setMessage("Baldosas parcheadas en la ROM: " + pending.patched + "\nSin coincidencia (arte comprimido): " + pending.notFound
-                            + "\nAmbiguas (omitidas): " + pending.ambiguous)
+                    .setMessage("Baldosas parcheadas (arte sin comprimir): " + pending.patched
+                            + "\nBaldosas en arte Nemesis recomprimido: " + pending.nemTiles + " (bloques: " + pending.nemBlocks + ", reubicados al final de la ROM: " + pending.moved + ")"
+                            + "\nSin coincidencia: " + pending.notFound + "\nAmbiguas (omitidas): " + pending.ambiguous + "\nSin sitio / sin referencias: " + pending.noFit)
                     .setPositiveButton("OK", null).show();
         } catch (Exception e) {
             Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();

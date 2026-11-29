@@ -35,7 +35,7 @@ smps-player --rom otro.md --pico --mailbox z:1C0A --song 03     # juego sin prea
   del propio juego la reproduce. Los nombres vienen de los desensamblados de S2 y S3K; S3 (mismo mapa que S&K) y S3D (lista
   genérica de IDs 01–40) están sin verificar con ROM real.
 - «Cargar ROM (emulador)» abre una pantalla de emulador tradicional (video, audio y mando táctil) y «Inspeccionar VRAM» muestra los sprites cargados y la hoja de baldosas.
-- En el visor de VRAM, tocar un sprite o una baldosa abre un editor de píxeles. Las ediciones se mantienen toda la sesión (se reescriben en la VRAM tras cada cuadro) y «Guardar ROM modificada» busca el dibujo original en la ROM (arte sin comprimir) y lo sustituye; el arte comprimido (Nemesis, Kosinski…) solo se edita en la sesión y se avisa.
+- En el visor de VRAM, tocar un sprite o una baldosa abre un editor de píxeles. Las ediciones se mantienen toda la sesión (se reescriben en la VRAM tras cada cuadro) y «Guardar ROM modificada» busca el dibujo original en la ROM (arte sin comprimir) y lo sustituye; si el dibujo está comprimido con Nemesis, localiza el bloque, lo recomprime (compresor propio, validado con los .nem de skdisasm) y, si no cabe en su sitio, lo añade al final de la ROM y redirige los punteros de 32 bits; se actualizan fin de ROM y checksum. Otras compresiones (Kosinski, Enigma…) solo se editan en la sesión y se avisa.
 - Tras arrancar el juego (`--pico-boot` cuadros, 240 por defecto) se **congela el 68000** para que el juego no pise la
   canción con sus propios sonidos; solo corre el Z80 con el driver.
 - Los IDs de canción son los del juego (S3&K: `01`=AIZ1 … `2A`=1UP; S2: `81`…`9F`).

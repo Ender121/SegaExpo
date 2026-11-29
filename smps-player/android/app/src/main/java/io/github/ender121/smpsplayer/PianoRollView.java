@@ -12,6 +12,8 @@ final class PianoRollView extends View {
     private static final int[] COLORS = {0xFF4FC3F7, 0xFF81C784, 0xFFFFB74D, 0xFFE57373, 0xFFBA68C8, 0xFFFFF176, 0xFFFFD54F, 0xFFA1887F};
     private static final boolean[] BLACK = {false, true, false, true, false, false, true, false, true, false, true, false};
 
+    interface Listener { void preview(int ch, int pitch); }
+    Listener listener;
     SmpsSong song;
     int ch, len = 2;
     boolean pan;
@@ -187,13 +189,21 @@ final class PianoRollView extends View {
     }
 
     private void tap(float x, float y) {
+        if (y >= headH && x < keyW) {                       // tocar una tecla: suena esa nota con el instrumento del canal
+            int pk = song.maxPitch(ch) - (int) ((y - headH + offY) / rowH);
+            if (listener != null && pk >= song.minPitch(ch) && pk <= song.maxPitch(ch)) listener.preview(ch, pk);
+            return;
+        }
         if (x < keyW || y < headH) return;
         int step = (int) ((x - keyW + offX) / cellW);
         int pitch = song.maxPitch(ch) - (int) ((y - headH + offY) / rowH);
         if (step < 0 || step >= song.steps || pitch < song.minPitch(ch) || pitch > song.maxPitch(ch)) return;
         SmpsSong.Note n = song.find(ch, step, pitch);
         if (n != null) song.notes[ch].remove(n);
-        else song.put(ch, step, Math.min(len, song.steps - step), pitch);
+        else {
+            song.put(ch, step, Math.min(len, song.steps - step), pitch);
+            if (listener != null) listener.preview(ch, pitch);   // suena al poner la nota
+        }
         invalidate();
     }
 }

@@ -154,11 +154,12 @@ public class CompositorActivity extends Activity {
         r4.addView(volBar, new LinearLayout.LayoutParams(0, -2, 2f));
         root.addView(r4);
 
-        info = label("Toca la rejilla para poner/quitar notas. «Cargar driver .asm» añade los instrumentos del driver y elige el dialecto del .asm.");
+        info = label("Toca la rejilla para poner/quitar notas (suenan con el instrumento del canal; también al tocar una tecla). Arrastra el borde de una nota para alargarla. «Cargar driver .asm» acepta el driver, _smps2asm_inc.asm y canciones .asm.");
         info.setTextSize(11);
         root.addView(info);
 
         roll = new PianoRollView(this, song);
+        roll.listener = new PianoRollView.Listener() { public void preview(int ch, int pitch) { CompositorActivity.this.preview(ch, pitch); } };
         root.addView(roll, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
         selectChannel(0);
@@ -220,23 +221,41 @@ public class CompositorActivity extends Activity {
 
     /* ---------- reproducción ---------- */
 
+    private volatile boolean playing;           // reproduciendo la canción completa (cursor y botón)
+
     private void toggle() {
-        if (running) { stop(); return; }
+        if (playing) { stop(); return; }
         applyBpm();
         bpm.clearFocus();
         byte[] d = song.toBinary();
         if (Native.loadSong(d) != 0) { Toast.makeText(this, "No se pudo cargar la canción.", Toast.LENGTH_SHORT).show(); return; }
-        int[] tm = song.timing68k();
-        stepFrames = (tm[1] + 1.0) * tm[0];
-        running = true;
+        stepFrames = song.actualFramesPerStep();
+        playing = true;
         playBtn.setText("■ Detener");
         startNanos = System.nanoTime();
-        audio = new Thread(new Runnable() { public void run() { audioLoop(); } }, "composer-audio");
-        audio.start();
+        startAudioThread();
         ui.post(tick);
     }
 
+    /** Hace sonar una sola nota con el instrumento (y volumen) del canal, como al tocar una tecla en un piano roll. */
+    private void preview(int ch, int pitch) {
+        if (playing) stop();
+        applyBpm();
+        SmpsSong t = new SmpsSong();
+        t.voices.clear();
+        t.voices.addAll(song.voices);
+        System.arraycopy(song.voice, 0, t.voice, 0, song.voice.length);
+        System.arraycopy(song.vol, 0, t.vol, 0, song.vol.length);
+        System.arraycopy(song.env, 0, t.env, 0, song.env.length);
+        t.bpm = song.bpm;
+        t.steps = 4;
+        t.loop = false;
+        t.put(ch, 0, 4, pitch);
+        if (Native.loadSong(t.toBinary()) == 0) startAudioThread();
+    }
+
     private void stop() {
+        playing = false;
         running = false;
         playBtn.setText("▶ Reproducir");
         roll.play = -1;
@@ -245,7 +264,7 @@ public class CompositorActivity extends Activity {
 
     private final Runnable tick = new Runnable() {
         public void run() {
-            if (!running) return;
+            if (!playing) return;
             double frames = (System.nanoTime() - startNanos) / 1e9 * 60.0;
             double step = frames / stepFrames;
             roll.play = (float) (song.loop ? step % song.steps : Math.min(step, song.steps));
@@ -253,6 +272,14 @@ public class CompositorActivity extends Activity {
             ui.postDelayed(this, 33);
         }
     };
+
+    private void startAudioThread() {
+        if (running && audio != null && audio.isAlive()) return;     // ya hay un hilo de audio: toma la canción recién cargada
+        if (audio != null && audio.isAlive()) { try { audio.join(300); } catch (InterruptedException ignored) {} }
+        running = true;
+        audio = new Thread(new Runnable() { public void run() { audioLoop(); } }, "composer-audio");
+        audio.start();
+    }
 
     private void audioLoop() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
@@ -269,10 +296,13 @@ public class CompositorActivity extends Activity {
             while (running) {
                 Native.render(buf, frames);
                 track.write(buf, 0, buf.length);
-                if (Native.finished() && ++tail > sr / frames) {
-                    runOnUiThread(new Runnable() { public void run() { stop(); } });
-                    break;
-                }
+                if (Native.finished()) {
+                    if (++tail > sr / frames) {                    // ~1 s de cola de release
+                        running = false;
+                        if (playing) runOnUiThread(new Runnable() { public void run() { stop(); } });
+                        break;
+                    }
+                } else tail = 0;
             }
         } finally {
             try { track.stop(); } catch (IllegalStateException ignored) {}
@@ -354,7 +384,7 @@ public class CompositorActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        if (running) stop();
+        stop();
     }
 
     @Override

@@ -65,7 +65,7 @@ final class SmpsSong {
 
     private void addPresets() {
         voices.add(makeVoice("Seno", 7, 0, Z, new int[] {1, 1, 1, 1}, Z, new int[] {31, 31, 31, 31}, Z, Z, Z, Z,
-                new int[] {10, 10, 10, 10}, new int[] {20, 127, 127, 127}));
+                new int[] {10, 10, 10, 10}, new int[] {2, 127, 127, 127}));
         voices.add(makeVoice("Lead", 4, 6, Z, new int[] {1, 1, 1, 1}, Z, new int[] {31, 31, 31, 31}, Z,
                 new int[] {8, 6, 8, 6}, Z, new int[] {2, 2, 2, 2}, new int[] {8, 8, 8, 8}, new int[] {32, 6, 32, 6}));
         voices.add(makeVoice("Bajo", 4, 5, Z, new int[] {1, 1, 1, 0}, Z, new int[] {31, 31, 31, 31}, Z,
@@ -108,17 +108,26 @@ final class SmpsSong {
     /** Cuadros de vídeo (60 Hz) por paso de 1/16. */
     double framesPerStep() { return 3600.0 / (bpm * 4.0); }
 
-    /** Elige (ticks por paso, byte de tempo 68k) para acercarse al tempo pedido. En 68k un tick dura (tempo+1) cuadros. */
+    /**
+     * Elige (ticks por paso, byte de tempo 68k). En SMPS 68k un tick dura 1 cuadro y, cada (tempo+1) cuadros, todas las pistas
+     * se detienen un cuadro: tick = (tempo+1)/tempo cuadros. Con tempo = 0 las pistas no avanzan nunca, así que el mínimo es 1.
+     */
     int[] timing68k() {
         double f = framesPerStep();
-        int bk = 6, bt = 0;
+        int bk = 6, bt = 255;
         double be = 1e9;
         for (int k = 1; k <= 24; k++)
-            for (int t = 0; t <= 40; t++) {
-                double e = Math.abs((t + 1) * (double) k - f) + 0.01 * Math.abs(k - 6);
+            for (int t = 1; t <= 255; t++) {
+                double e = Math.abs(k * (t + 1.0) / t - f) + 0.01 * Math.abs(k - 6);
                 if (e < be - 1e-9) { be = e; bk = k; bt = t; }
             }
         return new int[] {bk, bt};
+    }
+
+    /** Cuadros reales que dura un paso con el tempo elegido (para el cursor de reproducción). */
+    double actualFramesPerStep() {
+        int[] tm = timing68k();
+        return tm[0] * (tm[1] + 1.0) / tm[1];
     }
 
     /** Byte de tempo del driver Z80 (acumulador): ticks por cuadro = tempo/256. */
@@ -209,12 +218,14 @@ final class SmpsSong {
     String toAsm(String name) {
         int[] tm = timing68k();
         int tps = tm[0];
+        if (driverVer >= 2) tps = Math.max(1, Math.min(tps, (int) Math.floor(framesPerStep() * 255.0 / 256.0)));   // el acumulador Z80 da como máximo ~1 tick por cuadro
         int t2 = tempoZ80(tps);
         // S1: contador de cuadros; S2: acumulador (tempo/256 ticks por cuadro); S3/S&K: el mismo acumulador con el byte invertido (256 - n)
         int tempo = driverVer >= 3 ? Math.max(1, Math.min(255, 256 - t2)) : driverVer == 2 ? t2 : tm[1];
         StringBuilder s = new StringBuilder();
         s.append("; Generado por Ender Drive Tool Hack (EndMD TH)\n");
         if (driverName.length() > 0) s.append("; Driver: ").append(driverName).append("\n");
+        s.append("; Para ensamblar: define SonicDriverVer = ").append(targetVer).append(" y haz include de _smps2asm_inc.asm (de tu desensambladura) antes de este archivo.\n");
         s.append("; Rejilla: 1 paso = 1/16 = ").append(tps).append(" ticks. Notas con la octava de la tabla de notas del driver.\n\n");
         s.append(name).append("_Header:\n");
         s.append("\tsmpsHeaderStartSong ").append(Math.min(driverVer, 3)).append("\n");

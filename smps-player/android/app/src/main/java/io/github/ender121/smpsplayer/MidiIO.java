@@ -106,7 +106,7 @@ final class MidiIO {
             }
             Collections.sort(evs, new Comparator<Ev>() { public int compare(Ev a, Ev b) { return a.t != b.t ? a.t - b.t : a.order - b.order; } });
             ByteArrayOutputStream tr = new ByteArrayOutputStream();
-            try { meta(tr, 0, 0x03, SmpsSong.NAMES[c].getBytes("UTF-8")); } catch (java.io.UnsupportedEncodingException e) { throw new IllegalStateException(e); }
+            try { meta(tr, 0, 0x03, SmpsSong.NAMES[c].replace("í", "i").getBytes("US-ASCII")); } catch (java.io.UnsupportedEncodingException e) { throw new IllegalStateException(e); }
             if (c != SmpsSong.DRUM) { vlq(tr, 0); tr.write(0xC0 | mc); tr.write(SmpsSong.isFm(c) ? 80 : 81); }
             int last = 0;
             for (Ev e : evs) { vlq(tr, e.t - last); last = e.t; tr.write(e.b, 0, e.b.length); }

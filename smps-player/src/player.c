@@ -16,18 +16,17 @@ void player_init(player_t *p, int sr, int fps, int engine)
 
 void player_free(player_t *p)
 {
-    for (int i = 0; i < 9; i++) free(p->owned[i]);
+    for (int i = 0; i < 16; i++) free(p->owned[i]);
     chips_free(p->chips);
 }
 
 int player_set_sample(player_t *p, int id, int8_t *data, int len, double rate)
 {
-    if (id < 0x81 || id > 0x87) { free(data); return -1; }
+    if (id < 0x81 || id > 0x8F) { free(data); return -1; }
     int k = id - 0x80;
     free(p->owned[k]);
     p->owned[k] = data;
     p->samples[k].data = data; p->samples[k].len = len; p->samples[k].rate = rate;
-    if (id == 0x87) { p->samples[8] = p->samples[7]; } /* 0x88 reutiliza la ranura 87 */
     return 0;
 }
 
@@ -52,6 +51,18 @@ static double s_kick(double t, int id)
     return sin(TAU * f * t) * exp(-t * 11) * 1.1 + (t < .004 ? rnd() * .4 : 0);
 }
 static double s_snare(double t, int id) { (void)id; return rnd() * .75 * exp(-t * 22) + sin(TAU * 190 * t) * .5 * exp(-t * 26); }
+static double s_hat(double t, int id)   /* 0x88 cerrado, 0x89 abierto */
+{
+    double d = id == 0x88 ? 70 : 12;
+    return (rnd() - .6 * sin(TAU * 7000 * t)) * .45 * exp(-t * d);
+}
+static double s_clap(double t, int id)
+{
+    (void)id;
+    double e = exp(-t * 30) + .8 * exp(-fmod(t, .012) * 200) * (t < .036);
+    return rnd() * .7 * e;
+}
+static double s_crash(double t, int id) { (void)id; return rnd() * .5 * exp(-t * 4) + sin(TAU * 5200 * t) * .12 * exp(-t * 6); }
 static double s_tom(double t, int id)
 {
     static const double F[5] = {230, 185, 150, 120, 95};
@@ -65,6 +76,9 @@ void player_default_samples(player_t *p)
     int8_t *a = synth(.3, 16000, &n, s_kick, 0x81);  player_set_sample(p, 0x81, a, n, 16000);
     a = synth(.22, 16000, &n, s_snare, 0x82);        player_set_sample(p, 0x82, a, n, 16000);
     for (int id = 0x83; id <= 0x87; id++) { a = synth(.38, 16000, &n, s_tom, id); player_set_sample(p, id, a, n, 16000); }
+    for (int id = 0x88; id <= 0x89; id++) { a = synth(id == 0x88 ? .09 : .35, 16000, &n, s_hat, id); player_set_sample(p, id, a, n, 16000); }
+    a = synth(.25, 16000, &n, s_clap, 0x8A);         player_set_sample(p, 0x8A, a, n, 16000);
+    a = synth(.9, 16000, &n, s_crash, 0x8B);         player_set_sample(p, 0x8B, a, n, 16000);
 }
 
 int player_load_song(player_t *p, const uint8_t *d, int len, const psg_env_t *env, int nenv, int fmt, int base)

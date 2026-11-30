@@ -191,7 +191,8 @@ public class CompositorActivity extends Activity {
         for (int i = 0; i < SmpsSong.CH; i++) chBtn[i].setAlpha(i == c ? 1f : 0.55f);
         roll.scrollToChannel();
         refreshInst();
-        volBar.setMax(c < 5 ? 127 : 15);
+        volBar.setMax(SmpsSong.isFm(c) ? 127 : 15);
+        volBar.setEnabled(c != SmpsSong.DRUM);
         volBar.setProgress(song.vol[c]);
     }
 
@@ -199,7 +200,9 @@ public class CompositorActivity extends Activity {
         updating = true;
         final int c = roll.ch;
         String[] items;
-        if (c < 5) {
+        if (c == SmpsSong.DRUM) {
+            items = new String[] {"Muestras DAC (FM6)"};
+        } else if (SmpsSong.isFm(c)) {
             items = new String[song.voices.size()];
             for (int i = 0; i < items.length; i++) items[i] = String.format("%02X  %s", i, song.voices.get(i).name);
         } else {
@@ -209,11 +212,12 @@ public class CompositorActivity extends Activity {
         ArrayAdapter<String> a = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items);
         a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         inst.setAdapter(a);
-        inst.setSelection(c < 5 ? Math.min(song.voice[c], items.length - 1) : song.env[c - 5] - 1);
+        inst.setSelection(c == SmpsSong.DRUM ? 0 : SmpsSong.isFm(c) ? Math.min(song.voice[c], items.length - 1) : song.env[song.envIdx(c)] - 1);
         inst.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
                 if (updating) { updating = false; return; }
-                if (roll.ch < 5) song.voice[roll.ch] = pos; else song.env[roll.ch - 5] = pos + 1;
+                if (roll.ch == SmpsSong.DRUM) return;
+                if (SmpsSong.isFm(roll.ch)) song.voice[roll.ch] = pos; else song.env[song.envIdx(roll.ch)] = pos + 1;
             }
             public void onNothingSelected(AdapterView<?> p) {}
         });

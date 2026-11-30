@@ -11,8 +11,35 @@ import java.util.regex.Pattern;
 
 /** Canción del compositor: 5 canales FM + 3 PSG en una rejilla de pasos (1/16). Genera SMPS 68k (.bin) y ASM estilo smps2asm. */
 final class SmpsSong {
-    static final int CH = 8;
-    static final String[] NAMES = {"FM1", "FM2", "FM3", "FM4", "FM5", "PSG1", "PSG2", "PSG3"};
+    static final int CH = 11;
+    /** 0-4 FM1-5, 5-7 PSG1-3, 8 FM6 (excluyente con la batería), 9 ruido PSG (4.ª pista PSG), 10 batería (DAC = FM6). */
+    static final String[] NAMES = {"FM1", "FM2", "FM3", "FM4", "FM5", "PSG1", "PSG2", "PSG3", "FM6", "Ruido", "Batería"};
+    static final int FM6 = 8, NOISE = 9, DRUM = 10;
+    static boolean isFm(int ch) { return ch < 5 || ch == FM6; }
+    static boolean isPsg(int ch) { return (ch >= 5 && ch <= 7) || ch == NOISE; }
+
+    /** Filas de la batería (de arriba abajo en el piano roll) con su ID de muestra DAC (0x81..) y de ruido (valor del flag F3). */
+    static final String[] DRUM_NAMES = {"Platillo", "Hi-hat abierto", "Hi-hat cerrado", "Palmas", "Tom agudo", "Tom medio", "Tom grave", "Tom suelo", "Timbal", "Caja", "Bombo"};
+    static final int[] DRUM_IDS = {0x8B, 0x89, 0x88, 0x8A, 0x83, 0x84, 0x85, 0x86, 0x87, 0x82, 0x81};
+    static final String[] NOISE_NAMES = {"Blanco agudo", "Blanco medio", "Blanco grave", "Periódico agudo", "Periódico medio", "Periódico grave"};
+    static final int[] NOISE_MODES = {0x04, 0x05, 0x06, 0x00, 0x01, 0x02};   // fila 0 = arriba; bit 2 = ruido blanco, bits 0-1 = tasa
+
+    /** Fila → nombre; en la batería y el ruido el "tono" de la nota es el índice de fila, contado desde abajo. */
+    static String rowName(int ch, int pitch) {
+        if (ch == DRUM) return DRUM_NAMES[DRUM_NAMES.length - 1 - pitch];
+        if (ch == NOISE) return NOISE_NAMES[NOISE_NAMES.length - 1 - pitch];
+        return null;
+    }
+    static int drumId(int pitch) { return DRUM_IDS[DRUM_IDS.length - 1 - pitch]; }
+    static int drumPitch(int id) { for (int i = 0; i < DRUM_IDS.length; i++) if (DRUM_IDS[i] == id) return DRUM_IDS.length - 1 - i; return -1; }
+    static int noiseMode(int pitch) { return NOISE_MODES[NOISE_MODES.length - 1 - pitch]; }
+    static int noisePitch(int mode) {
+        mode &= 7;
+        int m = (mode & 4) | Math.min(mode & 3, 2);            // la tasa 3 (tono 3) se aproxima a la más grave
+        for (int i = 0; i < NOISE_MODES.length; i++) if (NOISE_MODES[i] == m) return NOISE_MODES.length - 1 - i;
+        return 0;
+    }
+    int envIdx(int ch) { return ch == NOISE ? 3 : ch - 5; }
 
     static final class Note { int step, len, pitch; Note(int s, int l, int p) { step = s; len = l; pitch = p; } }
 
@@ -25,9 +52,9 @@ final class SmpsSong {
 
     final List<Note>[] notes;
     final List<Voice> voices = new ArrayList<Voice>();
-    final int[] voice = new int[5];        // instrumento de cada canal FM
+    final int[] voice = new int[CH];        // instrumento de cada canal FM
     final int[] vol = new int[CH];         // atenuación (FM 0..127, PSG 0..15)
-    final int[] env = {1, 1, 1};           // envolvente PSG (1..9)
+    final int[] env = {1, 1, 1, 1};           // envolvente PSG (1..9)
     int steps = 64, bpm = 120;
     boolean loop = true;
     int driverVer = 3;                     // dialecto de la cabecera del ASM exportado (1, 2 o 3), deducido del driver cargado
@@ -88,8 +115,8 @@ final class SmpsSong {
         steps = 64; bpm = 120; loop = true;
     }
 
-    int minPitch(int ch) { return ch < 5 ? 24 : 48; }
-    int maxPitch(int ch) { return ch < 5 ? 96 : 96; }
+    int minPitch(int ch) { return ch == DRUM || ch == NOISE ? 0 : isFm(ch) ? 24 : 48; }
+    int maxPitch(int ch) { return ch == DRUM ? DRUM_IDS.length - 1 : ch == NOISE ? NOISE_MODES.length - 1 : 96; }
 
     /** Añade una nota (monofónica: recorta o borra lo que se solape). */
     void put(int ch, int step, int len, int pitch) {
@@ -155,15 +182,27 @@ final class SmpsSong {
 
     private byte[] track(int ch, int tps) {
         ByteArrayOutputStream o = new ByteArrayOutputStream();
-        if (ch < 5) { o.write(0xEF); o.write(Math.min(voice[ch], voices.size() - 1)); }
+        if (isFm(ch)) { o.write(0xEF); o.write(Math.min(voice[ch], voices.size() - 1)); }
         List<Note> l = new ArrayList<Note>(notes[ch]);
         Collections.sort(l, new Comparator<Note>() { public int compare(Note a, Note b) { return a.step - b.step; } });
-        int cur = 0, base = ch < 5 ? 12 : 48;
+        int cur = 0, base = isFm(ch) ? 12 : 48, mode = -1;
         for (Note n : l) {
             if (n.step >= steps) break;
             if (n.step > cur) rest(o, (n.step - cur) * tps);
             int len = Math.min(n.len, steps - n.step) * tps;
+            if (ch == DRUM) {                          // la muestra suena entera: nota con su duración y el resto en silencio
+                int d = Math.min(127, len);
+                o.write(drumId(n.pitch)); o.write(d);
+                rest(o, len - d);
+                cur = n.step + n.len;
+                continue;
+            }
             int b = 0x81 + Math.max(0, Math.min(94, n.pitch - base));
+            if (ch == NOISE) {
+                b = 0xA0;
+                int m = noiseMode(n.pitch);
+                if (m != mode) { o.write(0xF3); o.write(m); mode = m; }
+            }
             boolean first = true;
             while (len > 0) {
                 int d = Math.min(127, len);
@@ -177,30 +216,44 @@ final class SmpsSong {
         return o.toByteArray();
     }
 
+    boolean hasDrums() { return !notes[DRUM].isEmpty(); }
+    boolean hasFm6() { return !notes[FM6].isEmpty() && !hasDrums(); }   // el FM6 físico es el DAC: gana la batería
+    boolean hasNoise() { return !notes[NOISE].isEmpty(); }
+
     /** SMPS 68k que reproduce el motor de la app (y el CLI). */
     byte[] toBinary() {
         int[] tm = timing68k();
         int tps = tm[0];
+        boolean drums = hasDrums(), fm6 = hasFm6(), noise = hasNoise();
+        int nfm = fm6 ? 7 : 6, npsg = noise ? 4 : 3;
+        List<Integer> order = new ArrayList<Integer>();    // pistas en el orden de la cabecera (sin el DAC)
+        for (int i = 0; i < 5; i++) order.add(i);
+        if (fm6) order.add(FM6);
+        for (int i = 5; i < 8; i++) order.add(i);
+        if (noise) order.add(NOISE);
+        if (drums) order.add(DRUM);
         byte[][] tr = new byte[CH][];
-        for (int i = 0; i < CH; i++) tr[i] = track(i, tps);
-        int hdr = 6 + 4 + 5 * 4 + 3 * 6;
+        for (int c : order) tr[c] = track(c, tps);
+        int hdr = 6 + 4 * nfm + 6 * npsg;
         int[] ptr = new int[CH];
-        int pos = hdr + 1;                         // DAC: un solo byte (stop)
-        for (int i = 0; i < CH; i++) { ptr[i] = pos; pos += tr[i].length + 3; }
+        int pos = hdr + 1;                         // byte de parada para el DAC vacío
+        for (int c : order) { ptr[c] = pos; pos += tr[c].length + 3; }
         int vptr = pos;
         ByteArrayOutputStream o = new ByteArrayOutputStream();
         o.write(vptr >> 8); o.write(vptr & 255);
-        o.write(6); o.write(3); o.write(1); o.write(tm[1]);
-        o.write(0); o.write(hdr);                  // DAC -> byte de parada justo tras la cabecera
-        o.write(0); o.write(0);
-        for (int i = 0; i < 5; i++) { o.write(ptr[i] >> 8); o.write(ptr[i] & 255); o.write(0); o.write(vol[i]); }
-        for (int i = 5; i < 8; i++) { o.write(ptr[i] >> 8); o.write(ptr[i] & 255); o.write(0); o.write(vol[i] & 15); o.write(0); o.write(env[i - 5]); }
+        o.write(nfm); o.write(npsg); o.write(1); o.write(tm[1]);
+        int dacp = drums ? ptr[DRUM] : hdr;
+        o.write(dacp >> 8); o.write(dacp & 255); o.write(0); o.write(0);
+        int[] fms = fm6 ? new int[] {0, 1, 2, 3, 4, FM6} : new int[] {0, 1, 2, 3, 4};
+        for (int c : fms) { o.write(ptr[c] >> 8); o.write(ptr[c] & 255); o.write(0); o.write(vol[c]); }
+        int[] psgs = noise ? new int[] {5, 6, 7, NOISE} : new int[] {5, 6, 7};
+        for (int c : psgs) { o.write(ptr[c] >> 8); o.write(ptr[c] & 255); o.write(0); o.write(vol[c] & 15); o.write(0); o.write(env[envIdx(c)]); }
         o.write(0xF2);
-        for (int i = 0; i < CH; i++) {
-            o.write(tr[i], 0, tr[i].length);
+        for (int c : order) {
+            o.write(tr[c], 0, tr[c].length);
             if (loop) {                            // F6: salto al inicio de la pista (desplazamiento relativo a la posición del flag + 2)
-                int flagAt = ptr[i] + tr[i].length;
-                int disp = ptr[i] - (flagAt + 2);
+                int flagAt = ptr[c] + tr[c].length;
+                int disp = ptr[c] - (flagAt + 2);
                 o.write(0xF6); o.write((disp >> 8) & 255); o.write(disp & 255);
             } else { o.write(0xF2); o.write(0); o.write(0); }
         }
@@ -222,7 +275,7 @@ final class SmpsSong {
      * tienen la tabla de PSG desplazada 12 semitonos (psgdelta en _smps2asm_inc.asm), de ahí el +12.
      */
     private int asmPitch(int ch, int midi) {
-        if (ch < 5) return midi;
+        if (isFm(ch)) return midi;
         return Math.max(12, midi - 36 + (driverVer >= 3 ? 12 : 0));
     }
 
@@ -242,32 +295,47 @@ final class SmpsSong {
         s.append(name).append("_Header:\n");
         s.append("\tsmpsHeaderStartSong ").append(Math.min(driverVer, 3)).append("\n");
         s.append("\tsmpsHeaderVoice     ").append(name).append("_Voices\n");
-        s.append("\tsmpsHeaderChan      $06, $03\n");
+        boolean drums = hasDrums(), fm6 = hasFm6(), noise = hasNoise();
+        s.append("\tsmpsHeaderChan      ").append(fm6 ? "$07" : "$06").append(", ").append(noise ? "$04" : "$03").append("\n");
         s.append("\tsmpsHeaderTempo     $01, ").append(hex(tempo)).append("\n\n");
-        s.append("\tsmpsHeaderDAC       ").append(name).append("_DAC\n");
+        s.append("\tsmpsHeaderDAC       ").append(name).append(drums ? "_Drums" : "_DAC").append("\n");
         for (int i = 0; i < 5; i++)
             s.append("\tsmpsHeaderFM        ").append(name).append("_FM").append(i + 1).append(",\t$00, ").append(hex(vol[i])).append("\n");
+        if (fm6) s.append("\tsmpsHeaderFM        ").append(name).append("_FM6,\t$00, ").append(hex(vol[FM6])).append("\n");
         for (int i = 0; i < 3; i++)
             s.append("\tsmpsHeaderPSG       ").append(name).append("_PSG").append(i + 1).append(",\t$00, ").append(hex(vol[5 + i] & 15)).append(", $00, $00\n");
-        s.append("\n; DAC Data\n").append(name).append("_DAC:\n\tsmpsStop\n");
-        for (int ch = 0; ch < CH; ch++) {
-            String label = name + "_" + NAMES[ch];
+        if (noise) s.append("\t; Pista de ruido como 4.ª PSG: solo la entiende el motor de esta app; en un driver real conviértela en smpsPSGform sobre PSG3.\n\tsmpsHeaderPSG       ").append(name).append("_Noise,\t$00, ").append(hex(vol[NOISE] & 15)).append(", $00, $00\n");
+        if (!drums) s.append("\n; DAC Data\n").append(name).append("_DAC:\n\tsmpsStop\n");
+        int[] seq = {0, 1, 2, 3, 4, FM6, 5, 6, 7, NOISE, DRUM};
+        for (int ch : seq) {
+            if (ch == FM6 && !fm6 || ch == NOISE && !noise || ch == DRUM && !drums) continue;
+            String label = name + "_" + (ch == DRUM ? "Drums" : ch == NOISE ? "Noise" : NAMES[ch]);
             s.append("\n; ").append(NAMES[ch]).append(" Data\n").append(label).append(":\n");
-            if (ch < 5) s.append("\tsmpsSetvoice        ").append(hex(Math.min(voice[ch], voices.size() - 1))).append("\n");
-            else s.append("\tsmpsPSGvoice        sTone_").append(String.format(Locale.US, "%02X", env[ch - 5])).append("\n");
+            if (isFm(ch)) s.append("\tsmpsSetvoice        ").append(hex(Math.min(voice[ch], voices.size() - 1))).append("\n");
+            else if (ch != DRUM) s.append("\tsmpsPSGvoice        sTone_").append(String.format(Locale.US, "%02X", env[envIdx(ch)])).append("\n");
             List<Note> l = new ArrayList<Note>(notes[ch]);
             Collections.sort(l, new Comparator<Note>() { public int compare(Note a, Note b) { return a.step - b.step; } });
-            int cur = 0, count = 0, lastDur = -1;
+            int cur = 0, count = 0, curMode = -1;
             StringBuilder line = new StringBuilder();
             List<String> items = new ArrayList<String>();
             for (Note n : l) {
                 if (n.step >= steps) break;
                 if (n.step > cur) { items.add("nRst"); items.add(hex((n.step - cur) * tps)); }
-                items.add(noteName(asmPitch(ch, n.pitch))); items.add(hex(Math.min(n.len, steps - n.step) * tps));
+                int ln2 = Math.min(n.len, steps - n.step) * tps;
+                if (ch == DRUM) { items.add(hex(drumId(n.pitch))); items.add(hex(Math.min(127, ln2))); if (ln2 > 127) { items.add("nRst"); items.add(hex(ln2 - 127)); } }
+                else {
+                    if (ch == NOISE && noiseMode(n.pitch) != curMode) { items.add("#" + hex(0xE0 | noiseMode(n.pitch))); curMode = noiseMode(n.pitch); }
+                    items.add(noteName(asmPitch(ch == NOISE ? 5 : ch, ch == NOISE ? 79 : n.pitch))); items.add(hex(ln2));
+                }
                 cur = n.step + n.len;
             }
             if (cur < steps) { items.add("nRst"); items.add(hex((steps - cur) * tps)); }
             for (String it : items) {
+                if (it.startsWith("#")) {                       // directiva: smpsPSGform en su propia línea
+                    if (count > 0) { s.append(line).append("\n"); line.setLength(0); count = 0; }
+                    s.append("\tsmpsPSGform         ").append(it.substring(1)).append("\n");
+                    continue;
+                }
                 if (count == 0) line.append("\tdc.b\t"); else line.append(", ");
                 line.append(it);
                 if (++count >= 12) { s.append(line).append("\n"); line.setLength(0); count = 0; }

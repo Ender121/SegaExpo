@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include "chips.h"
 
-#define SMPS_MAX_TRACKS 10
+#define SMPS_MAX_TRACKS 11
 
 enum { SMPS_68K = 0, SMPS_Z80 = 1 };
 #define SMPS_MAX_ENV 9999

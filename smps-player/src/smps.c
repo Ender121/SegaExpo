@@ -69,7 +69,7 @@ static int fm_midi(int i)
 
 int smps_valid_header(const uint8_t *d, int len)
 {
-    return len >= 12 && be16(d, 0) < len && d[2] >= 1 && d[2] <= 7 && d[3] <= 3;
+    return len >= 12 && be16(d, 0) < len && d[2] >= 1 && d[2] <= 7 && d[3] <= 4;
 }
 
 static void ymw(smps_t *s, smps_track_t *t, int reg, int v)
@@ -111,6 +111,7 @@ static void psg_tone(smps_t *s, smps_track_t *t)
 {
     int p = clampi(s->fmt == SMPS_Z80 ? psg_period(s, t->pidx) + t->det + t->acc
                                       : psg_period(s, t->pidx) - t->det - t->acc, 1, 1023);
+    if (t->noise >= 0 && (t->noise & 3) != 3) return;   /* ruido de tasa fija: no toca el tono 3 */
     int ch = t->noise >= 0 ? 2 : t->pch;
     psgw(s, 0x80 | (ch << 5) | (p & 15));
     psgw(s, (p >> 4) & 0x3F);
@@ -184,7 +185,7 @@ static void note(smps_t *s, smps_track_t *t, int b)
     if (b == 0x80) { key_off(s, t); t->rest = 1; t->tie = 0; return; }
     t->rest = 0;
     if (t->kind == 0) {
-        const sample_t *sm = (b >= 0x81 && b <= 0x87 && s->samples[b - 0x80].data) ? &s->samples[b - 0x80] : &s->samples[8];
+        const sample_t *sm = (b >= 0x81 && b <= 0x8F && s->samples[b - 0x80].data) ? &s->samples[b - 0x80] : &s->samples[7];
         t->midi = b;
         if (sm->data) {
             chips_ym_write(s->chips, 0, 0x2B, 0x80);
@@ -441,7 +442,7 @@ int smps_init(smps_t *s, const uint8_t *d, int len, chips_t *c,
     int first = 1 << 30;
     for (int i = 0; i < s->ntracks; i++) if (s->tr[i].ptr < first) first = s->tr[i].ptr;
     int gap = (first - o) / 6;
-    if (!z80 && gap != npsg && gap >= 0 && gap <= 3) npsg = gap;
+    if (!z80 && gap != npsg && gap >= 0 && gap <= 4) npsg = gap;
     if (s->ntracks + npsg > SMPS_MAX_TRACKS || o + 6 * npsg > len) return -1;
     for (int i = 0; i < npsg; i++) {
         mk(s, 2, PTR(o), d[o + 2], d[o + 3], i);

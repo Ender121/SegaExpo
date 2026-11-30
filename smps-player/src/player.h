@@ -5,8 +5,8 @@
 typedef struct {
     chips_t *chips;
     smps_t smps;
-    sample_t samples[9];   /* 0x80..0x87 y [8] = comodín */
-    int8_t *owned[9];
+    sample_t samples[16];  /* ID 0x80..0x8F */
+    int8_t *owned[16];
     int sr, fps, filter;    /* filter: 0 ninguno, 1 = 3,4 kHz, 2 = 8 kHz */
     double frame_acc, c_acc, hp[2], xl[2], lp[2];
     float srcl[8200], srcr[8200];

@@ -19,6 +19,7 @@ final class SmpsImport {
         final List<Ev> ev = new ArrayList<Ev>();
         int voice = -1, env = -1, vol = 0, ticks;
         boolean loop, tie;
+        int nmode;
         int lastPitch = -1;
 
         void add(int dur, int midi) {
@@ -31,6 +32,22 @@ final class SmpsImport {
             ticks += dur;
             tie = false;
         }
+    }
+
+    /** ID de muestra DAC a partir de un número ($81..$8F) o del nombre de la tabla de drivers (dKick, dSnare…). */
+    private static int drumId(String x) {
+        Integer n = numTok(x);
+        if (n != null) return n >= 0x81 && n <= 0x9F ? n : -1;
+        String l = x.toLowerCase(Locale.US);
+        if (!l.startsWith("d")) return -1;
+        if (l.contains("kick")) return 0x81;
+        if (l.contains("snare")) return 0x82;
+        if (l.contains("clap")) return 0x8A;
+        if (l.contains("hitom") || l.contains("hightom")) return 0x83;
+        if (l.contains("midtom")) return 0x84;
+        if (l.contains("lowtom") || l.contains("floor")) return 0x85;
+        if (l.contains("timp")) return 0x87;
+        return -1;
     }
 
     private static int gcd(int a, int b) { return b == 0 ? a : gcd(b, a % b); }
@@ -51,21 +68,24 @@ final class SmpsImport {
         s.steps = sz;
         double f = g * framesPerTick;
         s.bpm = (int) Math.max(30, Math.min(400, Math.round(3600.0 / (4.0 * f))));
-        int dropped = 0, shifted = 0, notes = 0;
+        int dropped = 0, shifted = 0, notes = 0, unknownDrums = 0;
         for (int c = 0; c < SmpsSong.CH; c++) {
             s.notes[c].clear();
             Trk k = t[c];
             if (k == null) continue;
-            if (c < 5 && k.voice >= 0) s.voice[c] = nVoices > 0 ? Math.min(voiceBase + k.voice, s.voices.size() - 1) : Math.min(k.voice, s.voices.size() - 1);
-            if (c >= 5 && k.env >= 1 && k.env <= 9) s.env[c - 5] = k.env;
+            if (SmpsSong.isFm(c) && k.voice >= 0) s.voice[c] = nVoices > 0 ? Math.min(voiceBase + k.voice, s.voices.size() - 1) : Math.min(k.voice, s.voices.size() - 1);
+            if (SmpsSong.isPsg(c) && k.env >= 1 && k.env <= 9) s.env[s.envIdx(c)] = k.env;
             s.vol[c] = k.vol;
             for (Ev e : k.ev) {
                 if (e.midi < 0) continue;
                 int st = Math.round(e.start / (float) g), ln = Math.max(1, Math.round(e.dur / (float) g));
                 if (st >= sz) { dropped++; continue; }
                 int p = e.midi, lo = s.minPitch(c), hi = s.maxPitch(c);
-                while (p < lo) { p += 12; shifted++; }
-                while (p > hi) { p -= 12; shifted++; }
+                if (c == SmpsSong.DRUM) { p = SmpsSong.drumPitch(e.midi); if (p < 0) { unknownDrums++; continue; } }
+                else if (c != SmpsSong.NOISE) {
+                    while (p < lo) { p += 12; shifted++; }
+                    while (p > hi) { p -= 12; shifted++; }
+                }
                 s.put(c, st, Math.min(ln, sz - st), p);
                 notes++;
             }
@@ -75,6 +95,7 @@ final class SmpsImport {
         r.append("Notas importadas: ").append(notes).append("\n");
         r.append("Paso = ").append(g).append(" tick(s); ").append(sz).append(" pasos; tempo ≈ ").append(s.bpm).append(" BPM\n");
         if (shifted > 0) r.append("Notas movidas de octava para entrar en el registro del canal: ").append(shifted).append("\n");
+        if (unknownDrums > 0) r.append("Golpes de batería con una muestra que el compositor no tiene (omitidos): ").append(unknownDrums).append("\n");
         if (dropped > 0) r.append("Notas fuera de la rejilla (omitidas): ").append(dropped).append("\n");
         return r.toString();
     }
@@ -91,23 +112,24 @@ final class SmpsImport {
     static String loadBin(SmpsSong s, byte[] d) {
         if (d.length < 16) return null;
         int vptr = u16(d, 0), nfm = d[2] & 255, npsg = d[3] & 255, div = d[4] & 255, tempo = d[5] & 255;
-        if (nfm < 1 || nfm > 7 || npsg > 3 || div < 1) return null;
+        if (nfm < 1 || nfm > 7 || npsg > 4 || div < 1) return null;
         int hdrEnd = 6 + 4 + (nfm - 1) * 4 + npsg * 6;
         if (hdrEnd > d.length) return null;
         Trk[] t = new Trk[SmpsSong.CH];
-        int o = 6 + 4;                                   // se salta el canal DAC
-        int skipped = 0;
-        for (int i = 0; i < nfm - 1 && i < 5; i++, o += 4) {
+        int dacp = u16(d, 6);
+        if (dacp < d.length && (d[dacp] & 255) != 0xF2) t[SmpsSong.DRUM] = track(d, dacp, 0, 0, 3, 0);
+        int o = 6 + 4;
+        for (int i = 0; i < nfm - 1 && i < 6; i++, o += 4) {
             int p = u16(d, o);
             if (p >= d.length) return null;
-            t[i] = track(d, p, s8(d[o + 2]), s8(d[o + 3]), false, 12);
+            t[i < 5 ? i : SmpsSong.FM6] = track(d, p, s8(d[o + 2]), s8(d[o + 3]), 0, 12);
         }
-        for (int i = (nfm - 1) - 5; i > 0; i--) { /* FM6 como pista normal: no se importa */ skipped++; o += 4; }
-        for (int i = 0; i < npsg && i < 3; i++, o += 6) {
+        for (int i = 0; i < npsg && i < 4; i++, o += 6) {
             int p = u16(d, o);
             if (p >= d.length) return null;
-            t[5 + i] = track(d, p, s8(d[o + 2]), d[o + 3] & 15, true, 48);
-            t[5 + i].env = d[o + 5] & 255;
+            int c = i < 3 ? 5 + i : SmpsSong.NOISE;
+            t[c] = track(d, p, s8(d[o + 2]), d[o + 3] & 15, i < 3 ? 1 : 2, 48);
+            t[c].env = d[o + 5] & 255;
         }
         // instrumentos (25 bytes cada uno, hasta el final del archivo)
         int before = s.voices.size(), nv = 0;
@@ -122,12 +144,13 @@ final class SmpsImport {
         double fpt = div * (tempo >= 1 ? (tempo + 1.0) / tempo : 2.0);
         String rep = fill(s, t, fpt, before, nv);
         return "Formato: SMPS 68k (" + (nfm - 1) + " FM, " + npsg + " PSG)\nInstrumentos importados: " + nv + "\n" + rep
-                + (skipped > 0 ? "Canal FM6/DAC no importado.\n" : "DAC no importado.\n");
+                + (t[SmpsSong.DRUM] != null ? "DAC importado como batería.\n" : "");
     }
 
-    private static Trk track(byte[] d, int start, int key, int vol, boolean psg, int base) {
+    private static Trk track(byte[] d, int start, int key, int vol, int kind, int base) {
         Trk k = new Trk();
-        k.vol = psg ? vol : Math.max(0, Math.min(127, vol));
+        k.vol = kind >= 1 ? vol : Math.max(0, Math.min(127, vol));
+        int nmode = 0;
         int pos = start, dur = 0, steps = 0, ret = -1;
         Map<Integer, Integer> loops = new HashMap<Integer, Integer>();
         int[] stack = new int[8];
@@ -141,6 +164,7 @@ final class SmpsImport {
                 pos += n;
                 if (b == 0xEF && k.voice < 0) k.voice = d[a] & 255;
                 else if (b == 0xF5 && k.env < 0) k.env = d[a] & 255;
+                else if (b == 0xF3) nmode = d[a] & 255;
                 else if (b == 0xE7) k.tie = true;
                 else if (b == 0xF2 || b == 0xE3 && sp == 0) break;
                 else if (b == 0xE3) pos = stack[--sp];
@@ -166,7 +190,7 @@ final class SmpsImport {
             // nota o silencio; si le sigue un byte < 0x80 es su duración
             if (pos < d.length && (d[pos] & 255) < 0x80) dur = d[pos++] & 255;
             if (b == 0x80) k.add(dur, -1);
-            else k.add(dur, base + (b - 0x81) + key);
+            else k.add(dur, kind == 3 ? b : kind == 2 ? SmpsSong.noisePitch(nmode) : base + (b - 0x81) + key);
         }
         return k;
     }
@@ -232,8 +256,9 @@ final class SmpsImport {
             String[] a = ln.args.split(",");
             if (ln.op.equals("smpsheaderstartsong")) { Integer v = numTok(a[0]); if (v != null) ver = v; haveHeader = true; }
             else if (ln.op.equals("smpsheadertempo") && a.length >= 2) { Integer x = numTok(a[0]), y = numTok(a[1]); if (x != null) div = x; if (y != null) mod = y; }
-            else if (ln.op.equals("smpsheaderfm")) { if (fmIdx < 5) chLabel[fmIdx++] = a[0].trim(); nfmSeen++; }
-            else if (ln.op.equals("smpsheaderpsg")) { if (npsgSeen < 3) chLabel[5 + npsgSeen] = a[0].trim(); npsgSeen++; }
+            else if (ln.op.equals("smpsheaderdac")) { chLabel[SmpsSong.DRUM] = a[0].trim(); }
+            else if (ln.op.equals("smpsheaderfm")) { if (fmIdx < 6) chLabel[fmIdx < 5 ? fmIdx : SmpsSong.FM6] = a[0].trim(); fmIdx++; nfmSeen++; }
+            else if (ln.op.equals("smpsheaderpsg")) { if (npsgSeen < 4) chLabel[npsgSeen < 3 ? 5 + npsgSeen : SmpsSong.NOISE] = a[0].trim(); npsgSeen++; }
         }
         if (!haveHeader || (nfmSeen + npsgSeen) == 0) return null;
         // instrumentos del propio archivo (sin eliminar repetidos, para que los índices cuadren)
@@ -298,11 +323,20 @@ final class SmpsImport {
                         k.add(dur, -1);
                         continue;
                     }
+                    if (ch == SmpsSong.DRUM) {
+                        int id = drumId(x);
+                        if (id >= 0) {
+                            Integer n = i + 1 < tok.length ? numTok(tok[i + 1]) : null;
+                            if (n != null) { dur = n; i++; }
+                            k.add(dur, id);
+                            continue;
+                        }
+                    }
                     int idx = noteIndex(x);
                     if (idx >= 0) {
                         Integer n = i + 1 < tok.length ? numTok(tok[i + 1]) : null;
                         if (n != null) { dur = n; i++; }
-                        int midi = ch < 5 ? 12 + idx : idx + (ver >= 3 ? 36 : 48);   // inverso de SmpsSong.asmPitch
+                        int midi = ch == SmpsSong.NOISE ? SmpsSong.noisePitch(k.nmode) : SmpsSong.isFm(ch) ? 12 + idx : idx + (ver >= 3 ? 36 : 48);   // inverso de SmpsSong.asmPitch
                         k.add(dur, midi);
                         continue;
                     }
@@ -316,6 +350,9 @@ final class SmpsImport {
                 String a = ln.args.trim();
                 Matcher m = Pattern.compile("([0-9A-Fa-f]{2})$").matcher(a);
                 if (m.find() && k.env < 0) k.env = Integer.parseInt(m.group(1), 16);
+            } else if (op.equals("smpspsgform")) {
+                Integer v = numTok(ln.args.split(",")[0]);
+                if (v != null) k.nmode = v;
             } else if (op.equals("smpsnoattack")) {
                 k.tie = true;
             } else if (op.equals("smpsstop") || op.equals("smpsstopspecial")) {

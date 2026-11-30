@@ -9,7 +9,7 @@ import android.view.View;
 
 /** Piano roll estilo FL Studio: teclas a la izquierda, rejilla de pasos, notas como barras. */
 final class PianoRollView extends View {
-    private static final int[] COLORS = {0xFF4FC3F7, 0xFF81C784, 0xFFFFB74D, 0xFFE57373, 0xFFBA68C8, 0xFFFFF176, 0xFFFFD54F, 0xFFA1887F};
+    private static final int[] COLORS = {0xFF4FC3F7, 0xFF81C784, 0xFFFFB74D, 0xFFE57373, 0xFFBA68C8, 0xFFFFF176, 0xFFFFD54F, 0xFFA1887F, 0xFF64B5F6, 0xFFB0BEC5, 0xFFFF8A65};
     private static final boolean[] BLACK = {false, true, false, true, false, false, true, false, true, false, true, false};
 
     interface Listener { void preview(int ch, int pitch); }
@@ -18,7 +18,8 @@ final class PianoRollView extends View {
     int ch, len = 2;
     boolean pan;
     float cellW, rowH, offX, offY, play = -1;
-    private final float keyW, headH, density;
+    private float keyW;
+    private final float headH, density;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF r = new RectF();
     private float downX, downY, lastX, lastY;
@@ -37,9 +38,10 @@ final class PianoRollView extends View {
     }
 
     void scrollToChannel() {
+        keyW = (ch >= SmpsSong.NOISE ? 86 : 46) * density;
         // deja visible la zona central del registro del canal
-        int mid = ch < 5 ? 60 : 72;
-        offY = Math.max(0, (song.maxPitch(ch) - mid) * rowH - 3 * rowH);
+        int mid = SmpsSong.isFm(ch) ? 60 : 72;
+        offY = ch >= SmpsSong.NOISE ? 0 : Math.max(0, (song.maxPitch(ch) - mid) * rowH - 3 * rowH);
         offX = 0;
         invalidate();
     }
@@ -61,6 +63,7 @@ final class PianoRollView extends View {
     protected void onDraw(Canvas cv) {
         int w = getWidth(), h = getHeight();
         int lo = song.minPitch(ch), hi = song.maxPitch(ch);
+        boolean named = ch >= SmpsSong.NOISE;
         clamp();
         p.setStyle(Paint.Style.FILL);
         p.setColor(0xFF1E1E24);
@@ -69,9 +72,9 @@ final class PianoRollView extends View {
         for (int pitch = hi; pitch >= lo; pitch--) {
             float y = headH + (hi - pitch) * rowH - offY;
             if (y + rowH < headH || y > h) continue;
-            p.setColor(BLACK[pitch % 12] ? 0xFF25252C : 0xFF2C2C34);
+            p.setColor(named ? (pitch % 2 == 0 ? 0xFF25252C : 0xFF2C2C34) : BLACK[pitch % 12] ? 0xFF25252C : 0xFF2C2C34);
             cv.drawRect(keyW, y, w, y + rowH, p);
-            p.setColor(pitch % 12 == 0 ? 0xFF55555F : 0xFF33333B);
+            p.setColor(!named && pitch % 12 == 0 ? 0xFF55555F : 0xFF33333B);
             cv.drawLine(keyW, y + rowH, w, y + rowH, p);
         }
         // columnas
@@ -119,11 +122,16 @@ final class PianoRollView extends View {
         for (int pitch = hi; pitch >= lo; pitch--) {
             float y = headH + (hi - pitch) * rowH - offY;
             if (y + rowH < headH || y > h) continue;
-            p.setColor(BLACK[pitch % 12] ? 0xFF111114 : 0xFFE8E8EE);
+            p.setColor(named ? 0xFFD8D8E4 : BLACK[pitch % 12] ? 0xFF111114 : 0xFFE8E8EE);
             cv.drawRect(0, y, keyW, y + rowH, p);
             p.setColor(0xFF777780);
             cv.drawLine(0, y + rowH, keyW, y + rowH, p);
-            if (pitch % 12 == 0) {
+            if (named) {
+                p.setColor(0xFF202028);
+                p.setTextSize(Math.min(11 * density, rowH * 0.6f));
+                cv.drawText(SmpsSong.rowName(ch, pitch), 3 * density, y + rowH - 4 * density, p);
+                p.setTextSize(11 * density);
+            } else if (pitch % 12 == 0) {
                 p.setColor(0xFF202028);
                 cv.drawText("C" + (pitch / 12 - 1), 6 * density, y + rowH - 4 * density, p);
             }

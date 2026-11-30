@@ -123,9 +123,63 @@ final class SmpsSong {
         List<Note> l = notes[ch];
         for (int i = l.size() - 1; i >= 0; i--) {
             Note n = l.get(i);
-            if (n.step < step + len && n.step + n.len > step) l.remove(i);
+            if (n.step < step + len && n.step + n.len > step && (!poly(ch) || n.pitch == pitch)) l.remove(i);
         }
         l.add(new Note(step, len, pitch));
+    }
+
+    /** Los canales melódicos admiten notas simultáneas (acordes): al exportar/reproducir se reparten en canales libres. */
+    static boolean poly(int ch) { return ch != DRUM && ch != NOISE; }
+
+    /** Notas que no cupieron en ningún canal libre en la última reproducción/exportación. */
+    int lastDropped = 0;
+
+    /** Copia con las notas simultáneas repartidas en canales vacíos de la misma familia (FM o PSG), con su mismo instrumento. */
+    SmpsSong flatten() {
+        lastDropped = 0;
+        boolean any = false;
+        for (int c = 0; c < CH && !any; c++) if (poly(c) && overlaps(notes[c])) any = true;
+        if (!any) return this;
+        SmpsSong f = new SmpsSong();
+        f.voices.clear(); f.voices.addAll(voices);
+        f.steps = steps; f.bpm = bpm; f.loop = loop; f.driverVer = driverVer; f.targetVer = targetVer; f.driverName = driverName;
+        System.arraycopy(voice, 0, f.voice, 0, CH); System.arraycopy(vol, 0, f.vol, 0, CH); System.arraycopy(env, 0, f.env, 0, env.length);
+        for (int c = 0; c < CH; c++) f.notes[c].addAll(notes[c]);
+        boolean[] used = new boolean[CH];
+        for (int c = 0; c < CH; c++) used[c] = !notes[c].isEmpty();
+        int[][] fam = {{0, 1, 2, 3, 4, FM6}, {5, 6, 7}};
+        for (int[] g : fam) for (int c : g) {
+            if (!poly(c) || !overlaps(notes[c])) continue;
+            List<Note> sorted = new ArrayList<Note>(notes[c]);
+            Collections.sort(sorted, new Comparator<Note>() { public int compare(Note a, Note b) { return a.step != b.step ? a.step - b.step : b.pitch - a.pitch; } });
+            List<List<Note>> lanes = new ArrayList<List<Note>>();
+            for (Note n : sorted) {
+                List<Note> put = null;
+                for (List<Note> ln : lanes) { Note last = ln.get(ln.size() - 1); if (last.step + last.len <= n.step) { put = ln; break; } }
+                if (put == null) { put = new ArrayList<Note>(); lanes.add(put); }
+                put.add(n);
+            }
+            f.notes[c].clear(); f.notes[c].addAll(lanes.get(0));
+            for (int k = 1; k < lanes.size(); k++) {
+                int t = -1;
+                for (int x : g) if (!used[x] && !(x == FM6 && hasDrums())) { t = x; break; }
+                if (t < 0) { lastDropped += lanes.get(k).size(); continue; }
+                used[t] = true;
+                f.notes[t].addAll(lanes.get(k));
+                f.voice[t] = voice[c]; f.vol[t] = vol[c];
+                if (isPsg(c)) f.env[f.envIdx(t)] = env[envIdx(c)];
+            }
+        }
+        f.lastDropped = lastDropped;
+        return f;
+    }
+
+    private static boolean overlaps(List<Note> l) {
+        for (int i = 0; i < l.size(); i++) for (int j = i + 1; j < l.size(); j++) {
+            Note a = l.get(i), b = l.get(j);
+            if (a.step < b.step + b.len && b.step < a.step + a.len) return true;
+        }
+        return false;
     }
 
     /** Tras redimensionar una nota, se quita lo que quede tapado por ella (los canales son monofónicos). */
@@ -133,7 +187,7 @@ final class SmpsSong {
         List<Note> l = notes[ch];
         for (int i = l.size() - 1; i >= 0; i--) {
             Note n = l.get(i);
-            if (n != keep && n.step < keep.step + keep.len && n.step + n.len > keep.step) l.remove(i);
+            if (n != keep && n.step < keep.step + keep.len && n.step + n.len > keep.step && (!poly(ch) || n.pitch == keep.pitch)) l.remove(i);
         }
     }
 
@@ -222,6 +276,8 @@ final class SmpsSong {
 
     /** SMPS 68k que reproduce el motor de la app (y el CLI). */
     byte[] toBinary() {
+        SmpsSong fl = flatten();
+        if (fl != this) { int dr = fl.lastDropped; byte[] r = fl.toBinary(); lastDropped = dr; return r; }
         int[] tm = timing68k();
         int tps = tm[0];
         boolean drums = hasDrums(), fm6 = hasFm6(), noise = hasNoise();
@@ -285,6 +341,8 @@ final class SmpsSong {
 
     /** ASM con las macros del driver (smpsHeaderStartSong, smpsHeaderFM, smpsSetvoice…); se ensambla con el driver cargado. */
     String toAsm(String name) {
+        SmpsSong fl = flatten();
+        if (fl != this) { int dr = fl.lastDropped; String r = fl.toAsm(name); lastDropped = dr; return r; }
         int[] tm = timing68k();
         int tps = tm[0];
         if (driverVer >= 2) tps = Math.max(1, Math.min(tps, (int) Math.floor(framesPerStep() * 255.0 / 256.0)));   // el acumulador Z80 da como máximo ~1 tick por cuadro

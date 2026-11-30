@@ -237,6 +237,7 @@ public class CompositorActivity extends Activity {
         applyBpm();
         bpm.clearFocus();
         byte[] d = song.toBinary();
+        warnDropped();
         if (Native.loadSong(d) != 0) { Toast.makeText(this, "No se pudo cargar la canción.", Toast.LENGTH_SHORT).show(); return; }
         stepFrames = song.actualFramesPerStep();
         playing = true;
@@ -353,6 +354,7 @@ public class CompositorActivity extends Activity {
                 if (os == null) throw new Exception("no se pudo escribir");
                 try { os.write(out); } finally { os.close(); }
                 Toast.makeText(this, "Guardado (" + out.length + " bytes)", Toast.LENGTH_SHORT).show();
+                warnDropped();
             }
         } catch (Exception e) {
             Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
@@ -453,5 +455,11 @@ public class CompositorActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         running = false;
+    }
+
+    /** Avisa si hay más notas simultáneas que canales libres para repartirlas. */
+    private void warnDropped() {
+        if (song.lastDropped > 0)
+            Toast.makeText(this, song.lastDropped + " notas simultáneas no caben: faltan canales libres (FM o PSG) donde repartirlas.", Toast.LENGTH_LONG).show();
     }
 }

@@ -28,7 +28,7 @@ import java.io.OutputStream;
 
 /** Compositor SMPS: piano roll por canal (FM1-5, PSG1-3), reproducción con el motor SMPS y exportación a .bin y .asm. */
 public class CompositorActivity extends Activity {
-    private static final int REQ_ASM = 1, REQ_BIN = 2, REQ_OUT_ASM = 3, REQ_SONG = 4;
+    private static final int REQ_ASM = 1, REQ_BIN = 2, REQ_OUT_ASM = 3, REQ_SONG = 4, REQ_MIDI_IN = 5, REQ_MIDI_OUT = 6;
     private final SmpsSong song = new SmpsSong();
     private PianoRollView roll;
     private Spinner inst;
@@ -78,6 +78,11 @@ public class CompositorActivity extends Activity {
         r1.addView(btn("Exportar .asm", new View.OnClickListener() { public void onClick(View v) { save(REQ_OUT_ASM, "cancion.asm"); } }), new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(r1);
 
+        LinearLayout r1b = new LinearLayout(this);
+        r1b.addView(btn("Importar MIDI", new View.OnClickListener() { public void onClick(View v) { pick(REQ_MIDI_IN); } }), new LinearLayout.LayoutParams(0, -2, 1f));
+        r1b.addView(btn("Exportar MIDI", new View.OnClickListener() { public void onClick(View v) { save(REQ_MIDI_OUT, "cancion.mid"); } }), new LinearLayout.LayoutParams(0, -2, 1f));
+        root.addView(r1b);
+
         LinearLayout r2 = new LinearLayout(this);
         r2.setGravity(android.view.Gravity.CENTER_VERTICAL);
         playBtn = btn("▶ Reproducir", new View.OnClickListener() { public void onClick(View v) { toggle(); } });
@@ -94,7 +99,7 @@ public class CompositorActivity extends Activity {
         });
         r2.addView(bpm, new LinearLayout.LayoutParams(0, -2, 1f));
         r2.addView(label(" Pasos"));
-        final Spinner st = spinner(new String[] {"16", "32", "64", "128", "256"}, 2);
+        final Spinner st = spinner(new String[] {"16", "32", "64", "128", "256", "512"}, 2);
         stepsSpin = st;
         st.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
@@ -344,10 +349,18 @@ public class CompositorActivity extends Activity {
         if (res != RESULT_OK || data == null) return;
         if (req == REQ_ASM) { loadAsmFiles(data); return; }
         if (req == REQ_SONG) { loadSongFile(data.getData()); return; }
+        if (req == REQ_MIDI_IN) { loadMidiFile(data.getData()); return; }
         if (data.getData() == null) return;
         Uri uri = data.getData();
         try {
-            if (req == REQ_BIN || req == REQ_OUT_ASM) {
+            if (req == REQ_MIDI_OUT) {
+                applyBpm();
+                byte[] out = MidiIO.export(song);
+                OutputStream os = getContentResolver().openOutputStream(uri);
+                if (os == null) throw new Exception("no se pudo escribir");
+                try { os.write(out); } finally { os.close(); }
+                Toast.makeText(this, "MIDI guardado (" + out.length + " bytes)", Toast.LENGTH_SHORT).show();
+            } else if (req == REQ_BIN || req == REQ_OUT_ASM) {
                 applyBpm();
                 byte[] out = req == REQ_BIN ? song.toBinary() : song.toAsm("Cancion").getBytes("UTF-8");
                 OutputStream os = getContentResolver().openOutputStream(uri);
@@ -393,7 +406,7 @@ public class CompositorActivity extends Activity {
             // reflejar los ajustes en la interfaz
             bpm.setText(String.valueOf(song.bpm));
             int idx = 0;
-            while ((16 << idx) < song.steps && idx < 4) idx++;
+            while ((16 << idx) < song.steps && idx < 5) idx++;
             updating = false;
             stepsSpin.setSelection(idx);
             song.steps = 16 << idx;
@@ -403,6 +416,40 @@ public class CompositorActivity extends Activity {
             roll.invalidate();
             info.setText("Canción cargada: " + name);
             new AlertDialog.Builder(this).setTitle("Canción cargada").setMessage(rep.trim()).setPositiveButton("OK", null).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Importa un .mid (SMF 0/1, multipista) sustituyendo la canción actual. */
+    private void loadMidiFile(Uri uri) {
+        if (uri == null) return;
+        try {
+            InputStream in = getContentResolver().openInputStream(uri);
+            if (in == null) throw new Exception("no se pudo abrir");
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            try {
+                byte[] b = new byte[65536]; int n;
+                while ((n = in.read(b)) > 0) { bo.write(b, 0, n); if (bo.size() > 8 << 20) throw new Exception("archivo demasiado grande"); }
+            } finally { in.close(); }
+            stop0();
+            String rep = MidiIO.importMidi(song, bo.toByteArray());
+            if (rep == null) {
+                new AlertDialog.Builder(this).setTitle("No se pudo importar").setMessage("No es un MIDI estándar (.mid, formato 0 o 1 con tiempo en pulsos por negra).")
+                        .setPositiveButton("OK", null).show();
+                return;
+            }
+            bpm.setText(String.valueOf(song.bpm));
+            int idx = 0;
+            while ((16 << idx) < song.steps && idx < 5) idx++;
+            stepsSpin.setSelection(idx);
+            song.steps = 16 << idx;
+            loopBtn.setText(song.loop ? "Bucle: sí" : "Bucle: no");
+            selectChannel(roll.ch);
+            roll.scrollToChannel();
+            roll.invalidate();
+            info.setText("MIDI importado");
+            new AlertDialog.Builder(this).setTitle("MIDI importado").setMessage(rep.trim()).setPositiveButton("OK", null).show();
         } catch (Exception e) {
             Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }

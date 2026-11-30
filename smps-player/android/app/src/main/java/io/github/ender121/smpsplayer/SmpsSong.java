@@ -279,6 +279,10 @@ final class SmpsSong {
         return Math.max(12, midi - 36 + (driverVer >= 3 ? 12 : 0));
     }
 
+    private void addRest(List<String> items, int ticks) {
+        while (ticks > 0) { int d = Math.min(127, ticks); items.add("nRst"); items.add(hex(d)); ticks -= d; }
+    }
+
     /** ASM con las macros del driver (smpsHeaderStartSong, smpsHeaderFM, smpsSetvoice…); se ensambla con el driver cargado. */
     String toAsm(String name) {
         int[] tm = timing68k();
@@ -320,20 +324,24 @@ final class SmpsSong {
             List<String> items = new ArrayList<String>();
             for (Note n : l) {
                 if (n.step >= steps) break;
-                if (n.step > cur) { items.add("nRst"); items.add(hex((n.step - cur) * tps)); }
+                if (n.step > cur) addRest(items, (n.step - cur) * tps);
                 int ln2 = Math.min(n.len, steps - n.step) * tps;
-                if (ch == DRUM) { items.add(hex(drumId(n.pitch))); items.add(hex(Math.min(127, ln2))); if (ln2 > 127) { items.add("nRst"); items.add(hex(ln2 - 127)); } }
+                if (ch == DRUM) { items.add(hex(drumId(n.pitch))); items.add(hex(Math.min(127, ln2))); if (ln2 > 127) addRest(items, ln2 - 127); }
                 else {
-                    if (ch == NOISE && noiseMode(n.pitch) != curMode) { items.add("#" + hex(0xE0 | noiseMode(n.pitch))); curMode = noiseMode(n.pitch); }
-                    items.add(noteName(asmPitch(ch == NOISE ? 5 : ch, ch == NOISE ? 79 : n.pitch))); items.add(hex(ln2));
+                    if (ch == NOISE && noiseMode(n.pitch) != curMode) { items.add("#smpsPSGform         " + hex(0xE0 | noiseMode(n.pitch))); curMode = noiseMode(n.pitch); }
+                    String nt = noteName(asmPitch(ch == NOISE ? 5 : ch, ch == NOISE ? 79 : n.pitch));
+                    for (int rem = ln2, first = 1; rem > 0; rem -= 127, first = 0) {     // la duración es un byte < $80: se parte y se liga
+                        if (first == 0) items.add("#smpsNoAttack");
+                        items.add(nt); items.add(hex(Math.min(127, rem)));
+                    }
                 }
                 cur = n.step + n.len;
             }
-            if (cur < steps) { items.add("nRst"); items.add(hex((steps - cur) * tps)); }
+            if (cur < steps) addRest(items, (steps - cur) * tps);
             for (String it : items) {
                 if (it.startsWith("#")) {                       // directiva: smpsPSGform en su propia línea
                     if (count > 0) { s.append(line).append("\n"); line.setLength(0); count = 0; }
-                    s.append("\tsmpsPSGform         ").append(it.substring(1)).append("\n");
+                    s.append("\t").append(it.substring(1)).append("\n");
                     continue;
                 }
                 if (count == 0) line.append("\tdc.b\t"); else line.append(", ");

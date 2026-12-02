@@ -61,14 +61,15 @@ final class SmpsImport {
             for (Ev e : k.ev) { g = gcd(g, e.dur); g = gcd(g, e.start); }
         }
         if (g <= 0) g = 1;
+        while (3600.0 / (4.0 * g * framesPerTick) > 400) g++;    // el BPM del compositor llega a 400: una rejilla más gruesa mantiene el tempo real
         int steps = (maxTicks + g - 1) / g;
-        while (steps > 256) { g++; steps = (maxTicks + g - 1) / g; }   // demasiado largo: se cuantiza con un paso mayor
+        while (steps > SmpsSong.MAX_STEPS) { g++; steps = (maxTicks + g - 1) / g; }   // demasiado largo: se cuantiza con un paso mayor
         int sz = 16;
-        while (sz < steps && sz < 256) sz *= 2;
+        while (sz < steps && sz < SmpsSong.MAX_STEPS) sz *= 2;
         s.steps = sz;
         double f = g * framesPerTick;
         s.bpm = (int) Math.max(30, Math.min(400, Math.round(3600.0 / (4.0 * f))));
-        int dropped = 0, shifted = 0, notes = 0, unknownDrums = 0;
+        int dropped = 0, shifted = 0, notes = 0, unknownDrums = 0, collided = 0, trimmed = 0;
         for (int c = 0; c < SmpsSong.CH; c++) {
             s.notes[c].clear();
             Trk k = t[c];
@@ -76,6 +77,7 @@ final class SmpsImport {
             if (SmpsSong.isFm(c) && k.voice >= 0) s.voice[c] = nVoices > 0 ? Math.min(voiceBase + k.voice, s.voices.size() - 1) : Math.min(k.voice, s.voices.size() - 1);
             if (SmpsSong.isPsg(c) && k.env >= 1 && k.env <= 9) s.env[s.envIdx(c)] = k.env;
             s.vol[c] = k.vol;
+            SmpsSong.Note prev = null;
             for (Ev e : k.ev) {
                 if (e.midi < 0) continue;
                 int st = Math.round(e.start / (float) g), ln = Math.max(1, Math.round(e.dur / (float) g));
@@ -86,7 +88,13 @@ final class SmpsImport {
                     while (p < lo) { p += 12; shifted++; }
                     while (p > hi) { p -= 12; shifted++; }
                 }
+                // las pistas SMPS son monofónicas: con una rejilla más gruesa las notas cortas se solaparían, así que se recorta la anterior
+                if (prev != null && SmpsSong.poly(c) && prev.step + prev.len > st) {
+                    prev.len = st - prev.step;
+                    if (prev.len <= 0) { s.notes[c].remove(prev); collided++; notes--; } else trimmed++;
+                }
                 s.put(c, st, Math.min(ln, sz - st), p);
+                prev = s.notes[c].isEmpty() ? null : s.notes[c].get(s.notes[c].size() - 1);
                 notes++;
             }
             if (k.loop) s.loop = true;
@@ -96,6 +104,7 @@ final class SmpsImport {
         r.append("Paso = ").append(g).append(" tick(s); ").append(sz).append(" pasos; tempo ≈ ").append(s.bpm).append(" BPM\n");
         if (shifted > 0) r.append("Notas movidas de octava para entrar en el registro del canal: ").append(shifted).append("\n");
         if (unknownDrums > 0) r.append("Golpes de batería con una muestra que el compositor no tiene (omitidos): ").append(unknownDrums).append("\n");
+        if (collided > 0) r.append("Notas que caían en el mismo paso que otra (se quedó la última; usa más pasos para evitarlo): ").append(collided).append("\n");
         if (dropped > 0) r.append("Notas fuera de la rejilla (omitidas): ").append(dropped).append("\n");
         return r.toString();
     }
@@ -283,7 +292,7 @@ final class SmpsImport {
         StringBuilder r = new StringBuilder("Formato: .asm smps2asm (dialecto S").append(ver >= 3 ? "3/S&K" : String.valueOf(ver)).append(")\n");
         r.append("Instrumentos importados: ").append(nv).append("\n").append(rep);
         if (!ignored.isEmpty()) r.append("Ignorado (sin equivalente en el compositor): ").append(join(ignored)).append("\n");
-        r.append("DAC no importado.\n");
+        if (t[SmpsSong.DRUM] != null) r.append("DAC importado como batería.\n");
         return r.toString();
     }
 

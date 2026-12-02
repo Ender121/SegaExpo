@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
 /** Canción del compositor: 5 canales FM + 3 PSG en una rejilla de pasos (1/16). Genera SMPS 68k (.bin) y ASM estilo smps2asm. */
 final class SmpsSong {
     static final int CH = 11;
+    static final int MAX_STEPS = 2048;
     /** 0-4 FM1-5, 5-7 PSG1-3, 8 FM6 (excluyente con la batería), 9 ruido PSG (4.ª pista PSG), 10 batería (DAC = FM6). */
     static final String[] NAMES = {"FM1", "FM2", "FM3", "FM4", "FM5", "PSG1", "PSG2", "PSG3", "FM6", "Ruido", "Batería"};
     static final int FM6 = 8, NOISE = 9, DRUM = 10;

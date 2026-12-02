@@ -99,7 +99,7 @@ public class CompositorActivity extends Activity {
         });
         r2.addView(bpm, new LinearLayout.LayoutParams(0, -2, 1f));
         r2.addView(label(" Pasos"));
-        final Spinner st = spinner(new String[] {"16", "32", "64", "128", "256", "512"}, 2);
+        final Spinner st = spinner(new String[] {"16", "32", "64", "128", "256", "512", "1024", "2048"}, 2);
         stepsSpin = st;
         st.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
@@ -406,7 +406,7 @@ public class CompositorActivity extends Activity {
             // reflejar los ajustes en la interfaz
             bpm.setText(String.valueOf(song.bpm));
             int idx = 0;
-            while ((16 << idx) < song.steps && idx < 5) idx++;
+            while ((16 << idx) < song.steps && idx < 7) idx++;
             updating = false;
             stepsSpin.setSelection(idx);
             song.steps = 16 << idx;
@@ -441,7 +441,7 @@ public class CompositorActivity extends Activity {
             }
             bpm.setText(String.valueOf(song.bpm));
             int idx = 0;
-            while ((16 << idx) < song.steps && idx < 5) idx++;
+            while ((16 << idx) < song.steps && idx < 7) idx++;
             stepsSpin.setSelection(idx);
             song.steps = 16 << idx;
             loopBtn.setText(song.loop ? "Bucle: sí" : "Bucle: no");

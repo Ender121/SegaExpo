@@ -222,7 +222,7 @@ final class MidiIO {
             target[i] = order[oi]; taken[order[oi]] = true;
         }
 
-        int monoLost = 0, truncated = 0, folded = 0, unknownDrums = 0, maxSteps = 512;
+        int monoLost = 0, truncated = 0, folded = 0, unknownDrums = 0, maxSteps = SmpsSong.MAX_STEPS;
         int lastStep = 0;
         for (int i = 0; i < gl.size(); i++) {
             int c = target[i];

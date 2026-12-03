@@ -112,3 +112,8 @@ El código propio, ymfm (BSD-3-Clause, Aaron Giles), Nuked-OPN2 (LGPL-2.1+) y Nu
 **PicoDrive no se incluye**: tiene licencia propia que prohíbe la venta y el uso comercial, y no es compatible con la GPL. Por eso
 vive en una biblioteca separada (`libsmpspico`) que se descarga y compila aparte y se carga con `dlopen`; el CI la descarga de
 su repositorio y la distribuye junto al binario con su licencia (`LICENSE-picodrive`). Úsala solo de forma no comercial.
+
+
+## Niveles de mezcla
+
+La mezcla FM/PSG sigue los niveles de PicoDrive, los mismos que usa ChaotixRecompiled (`docs/AUDIO_MIX.md` de ese repo): un canal FM al máximo llega a ±8191 y una voz PSG a ±2304, es decir PSG/FM ≈ 0,28. La salida va a la tasa nativa del YM2612 (MCLK/144 ≈ 53 267 Hz). Medido con el motor rápido: voz PSG/FM = 0,29, y con `--exact` (Nuked) 0,36. Antes la voz PSG sonaba 1,65 veces más fuerte que un FM al máximo; si prefieres ese balance, usa `--psg-gain 6.9` (en la app el balance está fijo).

@@ -16,6 +16,9 @@ extern unsigned ym_mute_mask; /* parche local en ym3438.c */
 /* Ganancias que igualan el nivel de ambos motores (calibrado con el mismo tema en los dos). */
 #define FAST_YM_GAIN_MUL 0.16
 #define FAST_PSG_MUL 0.88
+/* Mezcla a los niveles de PicoDrive (los que usa ChaotixRecompiled, docs/AUDIO_MIX.md): un canal FM llega a +-8191 y una voz PSG a +-2304,
+ * o sea PSG/FM = 0,281. Con el nivel anterior (calibrado entre motores) la voz PSG era 1,65 veces la de un FM al maximo; este factor la deja en 0,281 (medido con una voz PSG y un FM al maximo). */
+#define PSG_PICO_LEVEL 0.145
 
 struct chips {
     int engine;
@@ -175,7 +178,7 @@ static void render_fast(chips_t *c, float *l, float *r, int n)
     int32_t yl[BLOCK], yr[BLOCK];
     float pbuf[BLOCK];
     const float ymg = (float)(c->ym_gain * FAST_YM_GAIN_MUL / 32768.0);
-    const float pg = (float)(c->psg_gain * FAST_PSG_MUL / 32768.0 * 8192.0);
+    const float pg = (float)(c->psg_gain * FAST_PSG_MUL * PSG_PICO_LEVEL / 32768.0 * 8192.0);
     int done = 0;
     while (done < n) {
         int m = n - done < BLOCK ? n - done : BLOCK;
@@ -260,7 +263,7 @@ static void render_exact(chips_t *c, float *l, float *r, int n)
             YMPSG_Clock(&c->psg);
             if (j == pn / 2) o1 = YMPSG_GetOutput(&c->psg);
         }
-        double ps = (o1 + YMPSG_GetOutput(&c->psg)) * 0.5 * 8192.0;
+        double ps = (o1 + YMPSG_GetOutput(&c->psg)) * 0.5 * 8192.0 * PSG_PICO_LEVEL;
         l[i] = (float)((sl * c->ym_gain + ps * c->psg_gain) / 32768.0);
         r[i] = (float)((sr * c->ym_gain + ps * c->psg_gain) / 32768.0);
     }

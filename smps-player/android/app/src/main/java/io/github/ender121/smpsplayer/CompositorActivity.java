@@ -134,6 +134,21 @@ public class CompositorActivity extends Activity {
             public void onClick(View v) { song.loop = !song.loop; lp.setText(song.loop ? "Bucle: sí" : "Bucle: no"); }
         });
         r3.addView(lp, new LinearLayout.LayoutParams(0, -2, 1f));
+        final Button eng = btn(Native.engine() == 2 ? "Chips: PicoDrive" : "Chips: ymfm", null);
+        eng.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                stop0();
+                boolean toPico = Native.engine() != 2;
+                String lib = getApplicationInfo().nativeLibraryDir + "/libsmpspico.so";
+                if (Native.setEngine(toPico ? 2 : 0, lib) < 0) {
+                    Toast.makeText(CompositorActivity.this, "Esta compilación no incluye PicoDrive (libsmpspico).", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                eng.setText(toPico ? "Chips: PicoDrive" : "Chips: ymfm");
+                Toast.makeText(CompositorActivity.this, toPico ? "Suena con el YM2612 y el SN76489 de PicoDrive (se cierra la sesión de ROM de la pantalla principal)." : "Suena con ymfm.", Toast.LENGTH_SHORT).show();
+            }
+        });
+        r3.addView(eng, new LinearLayout.LayoutParams(0, -2, 1.3f));
         r3.addView(btn("Borrar canal", new View.OnClickListener() {
             public void onClick(View v) { song.notes[roll.ch].clear(); roll.invalidate(); }
         }), new LinearLayout.LayoutParams(0, -2, 1.2f));
@@ -502,6 +517,7 @@ public class CompositorActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         running = false;
+        if (Native.engine() == 2) Native.setEngine(0, null);   // la pantalla principal y la ROM usan el motor por defecto
     }
 
     /** Avisa si hay más notas simultáneas que canales libres para repartirlas. */

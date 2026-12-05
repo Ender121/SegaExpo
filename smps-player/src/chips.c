@@ -20,6 +20,32 @@ extern unsigned ym_mute_mask; /* parche local en ym3438.c */
  * o sea PSG/FM = 0,281. Con el nivel anterior (calibrado entre motores) la voz PSG era 1,65 veces la de un FM al maximo; este factor la deja en 0,281 (medido con una voz PSG y un FM al maximo). */
 #define PSG_PICO_LEVEL 0.145
 
+#include <stdio.h>
+#include "picodrv.h"
+
+static picodrv_t g_pd;
+static int g_pd_ok;
+static char g_pd_path[1024];
+
+void chips_set_pico_lib(const char *path)
+{
+    snprintf(g_pd_path, sizeof g_pd_path, "%s", path ? path : "");
+}
+
+static int pico_ready(void)
+{
+    char err[200];
+    if (!g_pd_ok && picodrv_load(&g_pd, g_pd_path, err, sizeof err) == 0) g_pd_ok = 1;
+    return g_pd_ok;
+}
+
+int chips_pico_available(void) { return pico_ready(); }
+
+/* Niveles: el YM2612 de PicoDrive da +-8191 por canal FM y su PSG +-2304 por voz (los mismos que usa ChaotixRecompiled);
+ * el factor deja un FM al maximo al mismo volumen que en los otros motores. */
+#define PICO_YM_MUL 0.107
+#define PICO_PSG_MUL 1.0
+
 struct chips {
     int engine;
     double ym_gain, psg_gain;
@@ -33,6 +59,8 @@ struct chips {
     /* rapido */
     ymw_t *yw;
     psg_lite_t pl;
+    /* PicoDrive */
+    picodrv_t *pd;
     /* exacto */
 #ifdef WITH_NUKED
     ym3438_t ym;
@@ -61,7 +89,11 @@ chips_t *chips_new(int engine)
     chips_t *c = calloc(1, sizeof *c);
     if (!c) return NULL;
     c->engine = engine;
-    if (engine == CHIPS_FAST) {
+    if (engine == CHIPS_PICO) {
+        if (!pico_ready()) { free(c); return NULL; }
+        c->pd = &g_pd;
+        c->pd->chip_open((int)(YM_RATE + 0.5));
+    } else if (engine == CHIPS_FAST) {
         c->yw = ymw_new();
         if (!c->yw) { free(c); return NULL; }
     }
@@ -86,7 +118,9 @@ void chips_reset(chips_t *c)
     memset(c->peak, 0, sizeof c->peak);
     c->ym_gain = yg; c->psg_gain = pg;
     c->ym_mute = ym_m; c->psg_mute = psg_m;
-    if (c->engine == CHIPS_FAST) {
+    if (c->engine == CHIPS_PICO) {
+        c->pd->chip_reset();
+    } else if (c->engine == CHIPS_FAST) {
         ymw_reset(c->yw);
         psg_lite_reset(&c->pl);
         c->pl.mute = psg_m;
@@ -117,6 +151,15 @@ static void yq_push(chips_t *c, int port, int val)
 
 void chips_ym_write(chips_t *c, int port, int reg, int val)
 {
+    if (c->engine == CHIPS_PICO) {
+        if (port == 0 && reg == 0x28 && (val & 0xF0)) {
+            int ch = val & 7;
+            ch = ch >= 4 ? ch - 1 : ch;
+            if (ch >= 0 && ch < 6) c->peak[ch] = c->peak[ch] > 200 ? c->peak[ch] : 200;
+        }
+        c->pd->chip_ym_write(port, reg, val);
+        return;
+    }
     if (c->engine == CHIPS_FAST) {
         if (port == 0 && reg == 0x28 && (val & 0xF0)) {   /* key on: medidor de actividad */
             int ch = val & 7;
@@ -134,6 +177,11 @@ void chips_ym_write(chips_t *c, int port, int reg, int val)
 
 void chips_psg_write(chips_t *c, int val)
 {
+    if (c->engine == CHIPS_PICO) {
+        if ((val & 0x90) == 0x90 && (c->psg_mute >> ((val >> 5) & 3) & 1)) val |= 0x0F;   /* silenciado: atenuacion maxima */
+        c->pd->chip_psg_write(val);
+        return;
+    }
     if (c->engine == CHIPS_FAST) { psg_lite_write(&c->pl, val); return; }
 #ifdef WITH_NUKED
     unsigned n = (c->pqt + 1) % PQ_N;
@@ -151,6 +199,7 @@ void chips_dac_play(chips_t *c, const int8_t *data, int len, double step)
 void chips_set_mute(chips_t *c, unsigned ym_mask, unsigned psg_mask)
 {
     c->ym_mute = ym_mask; c->psg_mute = psg_mask;
+    if (c->engine == CHIPS_PICO) return;     /* el FM de PicoDrive no se puede silenciar por canal */
     if (c->engine == CHIPS_FAST) { c->pl.mute = psg_mask; return; }
 #ifdef WITH_NUKED
     ym_mute_mask = ym_mask;
@@ -214,6 +263,39 @@ static void render_fast(chips_t *c, float *l, float *r, int n)
     }
 }
 
+/* ---------- motor PicoDrive ---------- */
+
+static void render_pico(chips_t *c, float *l, float *r, int n)
+{
+    int32_t yb[BLOCK * 2];
+    short pb[BLOCK * 2];
+    const float ymg = (float)(c->ym_gain * PICO_YM_MUL / 32768.0);
+    const float pg = (float)(c->psg_gain * PICO_PSG_MUL * PICO_YM_MUL * 6.0 / 32768.0);
+    int done = 0;
+    while (done < n) {
+        int m = n - done < BLOCK ? n - done : BLOCK, start = 0;
+        for (int i = 0; i < m; i++) {
+            if (c->dac_len) {
+                int k = (int)c->dac_pos;
+                if (k >= c->dac_len) c->dac_len = 0;
+                else if (k != c->dac_idx) {
+                    if (i > start) { c->pd->chip_render(yb + 2 * start, pb + 2 * start, i - start); start = i; }
+                    c->dac_idx = k;
+                    c->pd->chip_ym_write(0, 0x2A, (c->dac[k] + 128) & 255);
+                }
+                c->dac_pos += c->dac_step;
+            }
+        }
+        if (m > start) c->pd->chip_render(yb + 2 * start, pb + 2 * start, m - start);
+        for (int i = 0; i < m; i++) {
+            l[done + i] = yb[2 * i] * ymg + pb[2 * i] * pg;
+            r[done + i] = yb[2 * i + 1] * ymg + pb[2 * i + 1] * pg;
+        }
+        for (int k = 0; k < 6; k++) c->peak[k] = c->peak[k] > m / 8 ? c->peak[k] - m / 8 : 0;
+        done += m;
+    }
+}
+
 /* ---------- motor exacto (Nuked) ---------- */
 
 #ifdef WITH_NUKED
@@ -273,6 +355,7 @@ static void render_exact(chips_t *c, float *l, float *r, int n)
 void chips_render(chips_t *c, float *l, float *r, int n)
 {
     if (c->engine == CHIPS_FAST) { render_fast(c, l, r, n); return; }
+    if (c->engine == CHIPS_PICO) { render_pico(c, l, r, n); return; }
 #ifdef WITH_NUKED
     render_exact(c, l, r, n);
 #endif

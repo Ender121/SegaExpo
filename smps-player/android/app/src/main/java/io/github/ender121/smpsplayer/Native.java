@@ -25,6 +25,10 @@ final class Native {
     static native void setFilter(int filter);
     static native void setPal(boolean pal);
     static native void setVolume(float v);
+    /** 0 = ymfm, 1 = Nuked, 2 = chips de PicoDrive (lib = ruta de libsmpspico). -1 si no está disponible. Cierra la consola PicoDrive abierta. */
+    static native int setEngine(int engine, String lib);
+    static native int engine();
+    static native boolean picoIsOpen();
     /** Ranura 0x81..0x87; fmt 0 = PCM de 8 bits, 1 = DPCM de 4 bits. */
     /** Modo PicoDrive. >0 = ok (1 + juego), -1 = ROM no válida, -2 = libsmpspico no incluida en esta compilación. */
     static native int picoOpen(String libPath, String romPath, int rate, int bootFrames, int songId);

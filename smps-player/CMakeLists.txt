@@ -106,5 +106,13 @@ if(PICODRIVE_DIR AND NOT WIN32)
       "-DEXTRA=--rom|${CMAKE_SOURCE_DIR}/tests/pico_test.bin|--song|05|--pico-boot|30|--pico-lib|$<TARGET_FILE:smpspico>"
       -DOUT=${CMAKE_BINARY_DIR}/test-pico.wav
       -P ${CMAKE_SOURCE_DIR}/tests/run_render.cmake)
+  # Los chips de PicoDrive (YM2612 + SN76489) como salida del secuenciador SMPS propio.
+  add_test(NAME render-pico-chips
+    COMMAND ${CMAKE_COMMAND}
+      -DEXE=$<TARGET_FILE:smps-player>
+      -DSRC=${CMAKE_SOURCE_DIR}/tests/beep.bin
+      "-DEXTRA=--pico-chips|--pico-lib|$<TARGET_FILE:smpspico>"
+      -DOUT=${CMAKE_BINARY_DIR}/test-pico-chips.wav
+      -P ${CMAKE_SOURCE_DIR}/tests/run_render.cmake)
 endif()
 install(TARGETS smps-player RUNTIME DESTINATION bin)

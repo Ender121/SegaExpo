@@ -340,3 +340,48 @@ int spm_sprites(uint32_t *argb, int *info, int max)
     (void)vb;
     return n;
 }
+
+/* ---- chips sueltos ---- */
+static int chip_dac_en, chip_dac;
+#include <pico/sound/ym2612.h>
+#include <pico/sound/sn76496.h>
+
+int spm_chip_open(int rate)
+{
+    YM2612Init_(OSC_NTSC / 7, rate, ST_SSG);
+    SN76496_init(OSC_NTSC / 15, rate);
+    SN76496Config(0xff);
+    return 0;
+}
+
+void spm_chip_reset(void)
+{
+    chip_dac_en = 0; chip_dac = 0x80;
+    YM2612ResetChip_();
+    SN76496_init(OSC_NTSC / 15, 53267);
+    SN76496Config(0xff);
+}
+
+/* El DAC de PicoDrive no sale de YM2612UpdateOne: la consola lo suma aparte (PsndDoDAC) con el ultimo valor escrito. Aqui igual. */
+
+void spm_chip_ym_write(int port, int reg, int val)
+{
+    if (!port && reg == 0x2A) chip_dac = val & 255;
+    else if (!port && reg == 0x2B) chip_dac_en = val & 0x80;
+    YM2612Write_((unsigned)(port ? 2 : 0), (unsigned)reg);
+    YM2612Write_((unsigned)(port ? 3 : 1), (unsigned)val);
+}
+
+void spm_chip_psg_write(int val) { SN76496Write(val & 255); }
+
+void spm_chip_render(int *ym, short *psg, int n)
+{
+    memset(ym, 0, (size_t)n * 2 * sizeof *ym);
+    YM2612UpdateOne_((s32 *)ym, n, 1, 1);
+    if (chip_dac_en) {
+        int d = (chip_dac - 0x80) << DAC_SHIFT;
+        for (int i = 0; i < n * 2; i++) ym[i] += d;
+    }
+    memset(psg, 0, (size_t)n * 2 * sizeof *psg);
+    SN76496Update(psg, n, 1);
+}

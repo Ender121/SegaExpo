@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define SMPSPICO_API_VERSION 3
+#define SMPSPICO_API_VERSION 4
 
 /* Juegos con buzon conocido (se detectan por la cabecera de la ROM; spm_set_game fuerza uno). */
 enum { SPM_GAME_UNKNOWN = 0, SPM_GAME_S1, SPM_GAME_S2, SPM_GAME_S3, SPM_GAME_SK, SPM_GAME_S3D, SPM_GAME_CUSTOM };
@@ -48,6 +48,16 @@ int   spm_tile_get(int t, unsigned char *b32);
 int   spm_tile_patch(int t, const unsigned char *b32);
 void  spm_tile_unpatch(int t);
 int   spm_cram(unsigned *argb);                           /* 64 colores ARGB */
+
+/* Chips sueltos (sin consola ni ROM): el YM2612 y el SN76489 de PicoDrive como salida de un secuenciador propio.
+ * Comparten el chip FM global con la consola: no usar a la vez que una ROM abierta. La salida va a la tasa 'rate'
+ * (la nativa del YM2612, 53 267 Hz, evita remuestrear). */
+int   spm_chip_open(int rate);
+void  spm_chip_reset(void);
+void  spm_chip_ym_write(int port, int reg, int val);
+void  spm_chip_psg_write(int val);
+/* n muestras: ym = estereo intercalado en s32 (un canal FM llega a +-8191), psg = estereo intercalado en s16. */
+void  spm_chip_render(int *ym, short *psg, int n);
 
 #ifdef __cplusplus
 }

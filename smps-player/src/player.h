@@ -14,6 +14,8 @@ typedef struct {
     int loaded;
 } player_t;
 
+/* Cambia el motor de sonido (CHIPS_FAST/EXACT/PICO); -1 si no esta disponible y deja el actual. Hay que volver a fijar volumen y mudos. */
+int player_set_engine(player_t *p, int engine);
 /* engine: CHIPS_FAST o CHIPS_EXACT; si no esta disponible cae en CHIPS_FAST. */
 void player_init(player_t *p, int sr, int fps, int engine);
 void player_default_samples(player_t *p);

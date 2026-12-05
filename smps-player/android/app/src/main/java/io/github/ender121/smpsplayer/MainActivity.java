@@ -457,6 +457,18 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // El compositor con los chips de PicoDrive cierra la consola emulada (comparten el chip FM).
+        if (picoMode && !Native.picoIsOpen()) {
+            picoMode = false;
+            loaded = false;
+            adapter.clear();
+            say("La sesión PicoDrive se cerró (el compositor usó los chips). Vuelve a abrir la ROM.");
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
         running = false;

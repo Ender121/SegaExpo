@@ -43,6 +43,7 @@ static void usage(void)
 "  --format auto|68k|z80   formato SMPS (por defecto se detecta; Z80 = Sonic 2/3)\n"
 "  --z80-base HEX       direccion Z80 de los punteros del primer byte (por defecto se deduce)\n"
 "  --exact              motor Nuked ciclo a ciclo (mas fiel al chip, ~8x mas lento)\n"
+"  --pico-chips         YM2612 y SN76489 del nucleo de PicoDrive (necesita --pico-lib)\n"
 "  --fast               motor rapido (ymfm + PSG ligera), por defecto\n"
 "  --stats              muestra picos por canal al final\n\n"
 "Modo PicoDrive (emula la consola entera; necesita libsmpspico, ver pico/):\n"
@@ -265,6 +266,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--game")) pgame = NEXT;
         else if (!strcmp(a, "--mailbox")) pmail = NEXT;
         else if (!strcmp(a, "--exact")) exact = 1;
+        else if (!strcmp(a, "--pico-chips")) exact = 2;
         else if (!strcmp(a, "--fast")) exact = 0;
         else if (!strcmp(a, "--dac") || !strcmp(a, "--dac-rom")) {
             char *v = NEXT;
@@ -316,8 +318,10 @@ int main(int argc, char **argv)
     if (!data) { fprintf(stderr, "no se encontro la cancion (usa --list para ver los IDs)\n"); return 1; }
 
     player_t *P = malloc(sizeof *P);
-    player_init(P, rate, fps, exact ? CHIPS_EXACT : CHIPS_FAST);
-    if (exact && chips_engine(P->chips) != CHIPS_EXACT) fprintf(stderr, "Aviso: este binario no incluye el motor exacto; se usa el rapido.\n");
+    if (exact == 2) chips_set_pico_lib(plib);
+    player_init(P, rate, fps, exact == 2 ? CHIPS_PICO : exact ? CHIPS_EXACT : CHIPS_FAST);
+    if (exact == 2 && chips_engine(P->chips) != CHIPS_PICO) fprintf(stderr, "Aviso: no se pudo cargar libsmpspico; se usa el motor rapido.\n");
+    else if (exact == 1 && chips_engine(P->chips) != CHIPS_EXACT) fprintf(stderr, "Aviso: este binario no incluye el motor exacto; se usa el rapido.\n");
     P->filter = filter; P->ym_mute = ymm; P->psg_mute = psgm;
     for (int i = 0; i < ndac; i++) {
         if (dacs[i].mode == 0) {

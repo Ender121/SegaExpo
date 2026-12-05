@@ -25,6 +25,11 @@ typedef struct {
     int  (*tile_patch)(int t, const unsigned char *b32);
     void (*tile_unpatch)(int t);
     int  (*cram)(unsigned *argb);
+    int  (*chip_open)(int rate);
+    void (*chip_reset)(void);
+    void (*chip_ym_write)(int port, int reg, int val);
+    void (*chip_psg_write)(int val);
+    void (*chip_render)(int *ym, short *psg, int n);
 } picodrv_t;
 
 /* Busca la biblioteca (ruta dada, $SMPS_PICO_LIB, junto al ejecutable, o la del sistema). 0 = ok. */

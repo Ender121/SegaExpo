@@ -1,6 +1,7 @@
 /* Capa de sonido: YM2612 + SN76489 con dos motores intercambiables.
  *  - CHIPS_FAST:  YM2612 de ymfm (BSD) + PSG ligera propia. Muy rapido; por defecto.
  *  - CHIPS_EXACT: Nuked-OPN2 + Nuked-PSG, ciclo a ciclo. Fiel al chip pero unas 8 veces mas lento.
+ *  - CHIPS_PICO:  los chips de PicoDrive (sin silenciado por canal FM).
  * La salida se genera siempre a la tasa nativa del YM2612 (YM_RATE). */
 #ifndef CHIPS_H
 #define CHIPS_H
@@ -8,7 +9,11 @@
 
 #define YM_RATE (7670453.0 / 144.0) /* 53 267 Hz */
 
-enum { CHIPS_FAST = 0, CHIPS_EXACT = 1 };
+enum { CHIPS_FAST = 0, CHIPS_EXACT = 1, CHIPS_PICO = 2 };
+
+/* CHIPS_PICO: el YM2612 y el SN76489 del nucleo de PicoDrive (libsmpspico, se carga con dlopen). Hay que dar la ruta antes de crearlo. */
+void chips_set_pico_lib(const char *path);
+int chips_pico_available(void);   /* 1 si la biblioteca se puede cargar */
 
 typedef struct chips chips_t;
 

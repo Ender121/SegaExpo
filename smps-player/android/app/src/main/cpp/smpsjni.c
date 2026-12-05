@@ -378,9 +378,55 @@ JNIEXPORT void JNICALL J(setPal)(JNIEnv *env, jclass c, jboolean pal)
     pthread_mutex_unlock(&mu);
 }
 
+static float g_vol = 0.7f;
+
+/* Cambia el motor de sonido: 0 = ymfm, 1 = Nuked, 2 = chips de PicoDrive (libsmpspico en `lib`).
+ * Con PicoDrive se cierra la consola emulada si estaba abierta (comparten el chip FM). Devuelve 0 o -1 si no esta disponible.
+ * La cancion hay que volver a cargarla despues. */
+JNIEXPORT jint JNICALL J(setEngine)(JNIEnv *env, jclass c, jint engine, jstring lib)
+{
+    (void)c;
+    const char *l = lib ? (*env)->GetStringUTFChars(env, lib, NULL) : NULL;
+    int rc = -1;
+    pthread_mutex_lock(&mu);
+    if (P) {
+        if (engine == CHIPS_PICO) {
+            if (l) chips_set_pico_lib(l);
+            if (pico_on) { PD.close(); picodrv_unload(&PD); pico_on = 0; }
+        }
+        rc = player_set_engine(P, engine);
+        if (rc == 0) {
+            chips_set_gain(P->chips, 6.0 * (g_vol / 0.7), 1.0 * (g_vol / 0.7));
+            chips_set_mute(P->chips, P->ym_mute, P->psg_mute);
+        }
+    }
+    pthread_mutex_unlock(&mu);
+    if (l) (*env)->ReleaseStringUTFChars(env, lib, l);
+    return rc;
+}
+
+JNIEXPORT jint JNICALL J(engine)(JNIEnv *env, jclass c)
+{
+    (void)env; (void)c;
+    pthread_mutex_lock(&mu);
+    int e = P ? chips_engine(P->chips) : 0;
+    pthread_mutex_unlock(&mu);
+    return e;
+}
+
+JNIEXPORT jboolean JNICALL J(picoIsOpen)(JNIEnv *env, jclass c)
+{
+    (void)env; (void)c;
+    pthread_mutex_lock(&mu);
+    int o = pico_on;
+    pthread_mutex_unlock(&mu);
+    return o ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL J(setVolume)(JNIEnv *env, jclass c, jfloat v)
 {
     (void)env; (void)c;
+    g_vol = v;
     pthread_mutex_lock(&mu);
     if (P) chips_set_gain(P->chips, 6.0 * (v / 0.7), 1.0 * (v / 0.7));
     pthread_mutex_unlock(&mu);

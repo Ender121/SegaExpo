@@ -117,3 +117,7 @@ su repositorio y la distribuye junto al binario con su licencia (`LICENSE-picodr
 ## Niveles de mezcla
 
 La mezcla FM/PSG sigue los niveles de PicoDrive, los mismos que usa ChaotixRecompiled (`docs/AUDIO_MIX.md` de ese repo): un canal FM al máximo llega a ±8191 y una voz PSG a ±2304, es decir PSG/FM ≈ 0,28. La salida va a la tasa nativa del YM2612 (MCLK/144 ≈ 53 267 Hz). Medido con el motor rápido: voz PSG/FM = 0,29, y con `--exact` (Nuked) 0,36. Antes la voz PSG sonaba 1,65 veces más fuerte que un FM al máximo; si prefieres ese balance, usa `--psg-gain 6.9` (en la app el balance está fijo).
+
+## Chips de PicoDrive en el compositor
+
+El botón «Chips: ymfm / PicoDrive» del compositor cambia el sonido FM/PSG al YM2612 y al SN76489 del núcleo de PicoDrive (`libsmpspico`), manteniendo mi secuenciador SMPS: la canción suena como la reproduciría PicoDrive, sin necesitar una ROM. El DAC (batería) se suma aparte, como hace PicoDrive. En PC: `smps-player cancion.bin --pico-chips --pico-lib RUTA/libsmpspico.so`. Límites: el FM de PicoDrive no se puede silenciar por canal (el PSG sí), y comparte el chip FM con la consola emulada, así que al activarlo se cierra la sesión de ROM de la pantalla principal. Medido con la batería de una canción: la energía por ventana coincide con ymfm dentro del 2 %.

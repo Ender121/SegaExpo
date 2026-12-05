@@ -14,6 +14,15 @@ void player_init(player_t *p, int sr, int fps, int engine)
     player_default_samples(p);
 }
 
+int player_set_engine(player_t *p, int engine)
+{
+    chips_t *n = chips_new(engine);
+    if (!n) return -1;
+    chips_free(p->chips);
+    p->chips = n;
+    return 0;
+}
+
 void player_free(player_t *p)
 {
     for (int i = 0; i < 16; i++) free(p->owned[i]);

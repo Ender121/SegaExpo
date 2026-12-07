@@ -34,11 +34,14 @@ import java.util.Map;
  * (buildSK.bat, build.bat...) y se ejecuta en el teléfono con Lua + AS + p2bin empaquetados en la APK.
  */
 public class BuildActivity extends Activity {
-    private static final int REQ_TREE = 21;
+    private static final int REQ_TREE = 21, REQ_SCRIPT = 22;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView status, logView;
     private ScrollView scroll;
-    private Spinner batSpin;
+    private Button scriptBtn;
+    private Uri scriptUri;
+    private String scriptName;
+    private boolean treeReady;
     private Button pickBtn, buildBtn, openBtn;
     private Uri tree;
     private File work;
@@ -61,16 +64,23 @@ public class BuildActivity extends Activity {
         title.setTextSize(20);
         root.addView(title);
 
+        scriptBtn = new Button(this);
+        scriptBtn.setText("1. Elegir script (.bat o .lua)");
+        scriptBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_SCRIPT);
+        } });
+        root.addView(scriptBtn);
+
         pickBtn = new Button(this);
-        pickBtn.setText("Elegir carpeta del disassembly");
+        pickBtn.setText("2. Elegir carpeta del disassembly");
         pickBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { pickTree(); } });
         root.addView(pickBtn);
 
-        batSpin = new Spinner(this);
-        root.addView(batSpin);
-
         buildBtn = new Button(this);
-        buildBtn.setText("Compilar");
+        buildBtn.setText("3. Iniciar");
         buildBtn.setEnabled(false);
         buildBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleBuild(); } });
         root.addView(buildBtn);
@@ -82,7 +92,7 @@ public class BuildActivity extends Activity {
         root.addView(openBtn);
 
         status = new TextView(this);
-        status.setText("Elige la carpeta del disassembly (por ejemplo skdisasm) y luego el .bat de compilación.");
+        status.setText("Elige el script (buildSK.bat, build.bat, buildSK.lua...) y la carpeta del disassembly, y pulsa Iniciar.");
         root.addView(status);
 
         logView = new TextView(this);
@@ -94,6 +104,8 @@ public class BuildActivity extends Activity {
         setContentView(root);
 
         SharedPreferences sp = getSharedPreferences("build", MODE_PRIVATE);
+        scriptName = sp.getString("script", null);
+        if (scriptName != null) scriptBtn.setText("1. Script: " + scriptName);
         String u = sp.getString("tree", null);
         if (u != null) {
             tree = Uri.parse(u);
@@ -109,6 +121,14 @@ public class BuildActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (req == REQ_SCRIPT && res == RESULT_OK && data != null && data.getData() != null) {
+            scriptUri = data.getData();
+            scriptName = displayName(scriptUri);
+            getSharedPreferences("build", MODE_PRIVATE).edit().putString("script", scriptName).apply();
+            scriptBtn.setText("1. Script: " + scriptName);
+            updateStart();
+            return;
+        }
         if (req != REQ_TREE || res != RESULT_OK || data == null || data.getData() == null) return;
         tree = data.getData();
         try {
@@ -129,26 +149,15 @@ public class BuildActivity extends Activity {
     private void onTreeReady() {
         work = new File(getFilesDir(), "build/" + treeName());
         status.setText("Carpeta: " + treeName() + "\nCopiando al teléfono (la primera vez tarda)...");
-        pickBtn.setEnabled(false); buildBtn.setEnabled(false);
+        pickBtn.setEnabled(false); buildBtn.setEnabled(false); treeReady = false;
         new Thread(new Runnable() { public void run() {
             try {
                 new DocTree(getContentResolver(), tree).pull(work, progress);
-                final List<String> bats = new ArrayList<String>();
-                File[] l = work.listFiles();
-                if (l != null) for (File f : l) {
-                    String n = f.getName().toLowerCase(Locale.ROOT);
-                    if (f.isFile() && (n.endsWith(".bat") || n.endsWith(".cmd"))) bats.add(f.getName());
-                }
-                java.util.Collections.sort(bats);
                 ui.post(new Runnable() { public void run() {
                     pickBtn.setEnabled(true);
-                    if (bats.isEmpty()) { status.setText("No hay .bat en esa carpeta."); return; }
-                    batSpin.setAdapter(new ArrayAdapter<String>(BuildActivity.this, android.R.layout.simple_spinner_dropdown_item, bats));
-                    SharedPreferences sp = getSharedPreferences("build", MODE_PRIVATE);
-                    int at = bats.indexOf(sp.getString("bat:" + treeName(), ""));
-                    if (at >= 0) batSpin.setSelection(at);
-                    buildBtn.setEnabled(true);
-                    status.setText("Listo: elige el .bat y pulsa Compilar.");
+                    treeReady = true;
+                    status.setText("Carpeta lista.");
+                    updateStart();
                 } });
             } catch (final Exception e) {
                 ui.post(new Runnable() { public void run() {
@@ -157,6 +166,44 @@ public class BuildActivity extends Activity {
                 } });
             }
         } }).start();
+    }
+
+    private String displayName(Uri u) {
+        android.database.Cursor c = getContentResolver().query(u, new String[] { android.provider.OpenableColumns.DISPLAY_NAME }, null, null, null);
+        try { if (c != null && c.moveToFirst()) return c.getString(0); } finally { if (c != null) c.close(); }
+        String p = u.getLastPathSegment();
+        return p == null ? "script.bat" : p.substring(p.lastIndexOf('/') + 1);
+    }
+
+    private void updateStart() {
+        buildBtn.setEnabled(treeReady && scriptName != null && !busy);
+        if (treeReady && scriptName != null) status.setText("Listo: pulsa Iniciar.");
+        else if (scriptName == null && treeReady) status.setText("Falta elegir el script.");
+    }
+
+    /** Localiza el script dentro de la carpeta copiada (raíz primero, luego subcarpetas) o usa el elegido. */
+    private File locateScript() throws Exception {
+        File f = new File(work, scriptName);
+        if (f.isFile()) return f;
+        File found = find(work, scriptName, 0);
+        if (found != null) return found;
+        if (scriptUri == null) throw new IllegalStateException("No encuentro '" + scriptName + "' en la carpeta: elígelo de nuevo.");
+        InputStream in = getContentResolver().openInputStream(scriptUri);
+        FileOutputStream o = new FileOutputStream(f);
+        try { byte[] b = new byte[8192]; int n; while ((n = in.read(b)) > 0) o.write(b, 0, n); }
+        finally { in.close(); o.close(); }
+        return f;
+    }
+
+    private static File find(File dir, String name, int depth) {
+        File[] l = dir.listFiles();
+        if (l == null || depth > 3) return null;
+        for (File f : l) if (f.isFile() && f.getName().equalsIgnoreCase(name)) return f;
+        for (File f : l) if (f.isDirectory() && !f.getName().startsWith(".")) {
+            File r = find(f, name, depth + 1);
+            if (r != null) return r;
+        }
+        return null;
     }
 
     private final DocTree.Progress progress = new DocTree.Progress() {
@@ -175,12 +222,11 @@ public class BuildActivity extends Activity {
 
     private void toggleBuild() {
         if (busy) { BatRunner r = runner; if (r != null) r.cancel(); return; }
-        final String bat = (String) batSpin.getSelectedItem();
-        if (bat == null) return;
-        getSharedPreferences("build", MODE_PRIVATE).edit().putString("bat:" + treeName(), bat).apply();
+        final String bat = scriptName;
+        if (bat == null || !treeReady) return;
         busy = true; romOut = null;
-        buildBtn.setText("Cancelar"); pickBtn.setEnabled(false); openBtn.setEnabled(false);
-        status.setText("Compilando " + bat + "...");
+        buildBtn.setText("Cancelar"); pickBtn.setEnabled(false); scriptBtn.setEnabled(false); openBtn.setEnabled(false);
+        status.setText("Ejecutando " + bat + "...");
         logBuf.setLength(0);
         new Thread(new Runnable() { public void run() { doBuild(bat); } }).start();
     }
@@ -200,7 +246,17 @@ public class BuildActivity extends Activity {
                 }
             }, env, new BatRunner.Log() { public void line(String s) { log(s); } });
             runner = r;
-            int rc = r.run(new File(work, bat));
+            File script = locateScript();
+            File runBat = script;
+            if (script.getName().toLowerCase(Locale.ROOT).endsWith(".lua")) {
+                // Un .lua se ejecuta como si el .bat fuera: lua <script>, desde su carpeta.
+                runBat = new File(script.getParentFile(), "__ender_run.bat");
+                FileOutputStream ro = new FileOutputStream(runBat);
+                ro.write(("lua \"" + script.getName() + "\"\r\n").getBytes("ISO-8859-1"));
+                ro.close();
+            }
+            int rc = r.run(runBat);
+            if (runBat != script) runBat.delete();
             // Devolver a la carpeta original lo que se haya generado (ROM, .lst, .log...).
             log("--- Guardando resultados en la carpeta original ---");
             int n = new DocTree(getContentResolver(), tree).push(work, start, progress);
@@ -216,7 +272,7 @@ public class BuildActivity extends Activity {
         final String res = result;
         ui.post(new Runnable() { public void run() {
             busy = false; status.setText(res);
-            buildBtn.setText("Compilar"); pickBtn.setEnabled(true); openBtn.setEnabled(romOut != null);
+            buildBtn.setText("3. Iniciar"); pickBtn.setEnabled(true); scriptBtn.setEnabled(true); openBtn.setEnabled(romOut != null);
         } });
     }
 

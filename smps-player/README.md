@@ -127,10 +127,11 @@ El botón «Chips: ymfm / PicoDrive» del compositor cambia el sonido FM/PSG al 
 El botón **Compilar disassembly (.bat)** de la app principal construye una ROM desde un disassembly
 (p. ej. `skdisasm`) sin Windows:
 
-1. *Elegir carpeta del disassembly*: se copia al almacenamiento de la app (la primera vez tarda; luego
-   solo se copia lo que cambió). Se omiten `.git` y los binarios de otras plataformas de `build_tools`.
-2. Elegir el `.bat` (por ejemplo `buildSK.bat`) y pulsar **Compilar**. El registro sale en pantalla.
-3. Lo generado (ROM, `.lst`, `.log`...) se devuelve a la carpeta original y se puede abrir en el emulador.
+1. *Elegir script*: el `.bat` (p. ej. `buildSK.bat`) o el `.lua` (`buildSK.lua`) que construye la ROM.
+2. *Elegir carpeta del disassembly*: se copia al almacenamiento de la app (la primera vez tarda; luego solo
+   lo que cambió; se omiten `.git` y los binarios de otras plataformas de `build_tools`).
+3. **Iniciar**: el script se busca dentro de la carpeta y se ejecuta desde su directorio; el registro sale en
+   pantalla. Lo generado (ROM, `.lst`, `.log`...) vuelve a la carpeta original y se puede abrir en el emulador.
 
 Cómo funciona: un intérprete mínimo de `.bat` (`BatRunner`: ECHO, SET, CD, IF, GOTO, CALL, `&&`/`||`,
 DEL/COPY/MOVE...) traduce `lua.exe`, `asw.exe`/`asl` y `p2bin.exe` a ejecutables propios compilados para

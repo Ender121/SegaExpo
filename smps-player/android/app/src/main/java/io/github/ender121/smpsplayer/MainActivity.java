@@ -164,6 +164,15 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(comp);
+        Button bld = new Button(this);
+        bld.setText("Compilar disassembly (.bat)");
+        bld.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                pauseAudio();
+                startActivity(new Intent(MainActivity.this, BuildActivity.class));
+            }
+        });
+        root.addView(bld);
         setContentView(root);
     }
 

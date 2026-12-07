@@ -5,6 +5,9 @@ plugins {
 // Modo PicoDrive (opcional): carpeta de notaz/picodrive por variable de entorno o -PpicodriveDir=...
 def picodriveDir = System.getenv('PICODRIVE_DIR') ?: (project.findProperty('picodriveDir') ?: '')
 
+// Herramientas de "Compilar disassembly" (Lua + AS + p2bin): carpeta creada por buildtools/prepare.sh.
+def buildtoolsSrc = System.getenv('BUILDTOOLS_SRC') ?: (project.findProperty('buildtoolsSrc') ?: '')
+
 android {
     namespace 'io.github.ender121.smpsplayer'
     compileSdk 34
@@ -23,6 +26,7 @@ android {
         externalNativeBuild {
             cmake {
                 if (picodriveDir) arguments "-DPICODRIVE_DIR=${picodriveDir}"
+                if (buildtoolsSrc) arguments "-DBUILDTOOLS_SRC=${buildtoolsSrc}"
             }
         }
     }
@@ -32,6 +36,14 @@ android {
             path 'src/main/cpp/CMakeLists.txt'
             version '3.22.1'
         }
+    }
+
+    // Los ejecutables de las herramientas (libasl.so...) tienen que quedar como archivos sueltos.
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+    }
+    if (buildtoolsSrc) {
+        sourceSets.main.assets.srcDirs += "${buildtoolsSrc}/assets"
     }
 
     buildTypes {

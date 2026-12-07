@@ -53,6 +53,11 @@ jobs:
           git submodule update --init --recursive --depth 1
           echo "PICODRIVE_DIR=$PWD" >> "$GITHUB_ENV"
 
+      - name: Herramientas de "Compilar disassembly" (Lua, AS de Clownacy, p2bin)
+        run: |
+          smps-player/buildtools/prepare.sh "$RUNNER_TEMP/buildtools"
+          echo "BUILDTOOLS_SRC=$RUNNER_TEMP/buildtools" >> "$GITHUB_ENV"
+
       - name: Compilar APK
         working-directory: smps-player/android
         run: gradle assembleRelease --no-daemon --stacktrace
@@ -67,6 +72,12 @@ jobs:
           for abi in armeabi-v7a arm64-v8a; do
             unzip -l "$APK" | grep -q "lib/$abi/libsmpspico.so" || { echo "falta libsmpspico en $abi"; exit 1; }
           done
+          for abi in armeabi-v7a arm64-v8a; do
+            for t in liblua.so libasl.so libp2bin.so; do
+              unzip -l "$APK" | grep -q "lib/$abi/$t" || { echo "falta $t en $abi"; exit 1; }
+            done
+          done
+          unzip -l "$APK" | grep -q "assets/bt/msg/as.msg" || { echo "faltan los mensajes de AS"; exit 1; }
           "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$APK" | grep -E "^package|sdkVersion|native-code"
           "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$APK" | grep -q "^minSdkVersion:'21'\|sdkVersion:'21'" || { echo "minSdk != 21"; exit 1; }
           cp "$APK" smps-player-android.apk

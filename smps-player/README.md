@@ -121,3 +121,26 @@ La mezcla FM/PSG sigue los niveles de PicoDrive, los mismos que usa ChaotixRecom
 ## Chips de PicoDrive en el compositor
 
 El botón «Chips: ymfm / PicoDrive» del compositor cambia el sonido FM/PSG al YM2612 y al SN76489 del núcleo de PicoDrive (`libsmpspico`), manteniendo mi secuenciador SMPS: la canción suena como la reproduciría PicoDrive, sin necesitar una ROM. El DAC (batería) se suma aparte, como hace PicoDrive. En PC: `smps-player cancion.bin --pico-chips --pico-lib RUTA/libsmpspico.so`. Límites: el FM de PicoDrive no se puede silenciar por canal (el PSG sí), y comparte el chip FM con la consola emulada, así que al activarlo se cierra la sesión de ROM de la pantalla principal. Medido con la batería de una canción: la energía por ventana coincide con ymfm dentro del 2 %.
+
+## Compilar disassembly (.bat) en el teléfono
+
+El botón **Compilar disassembly (.bat)** de la app principal construye una ROM desde un disassembly
+(p. ej. `skdisasm`) sin Windows:
+
+1. *Elegir carpeta del disassembly*: se copia al almacenamiento de la app (la primera vez tarda; luego
+   solo se copia lo que cambió). Se omiten `.git` y los binarios de otras plataformas de `build_tools`.
+2. Elegir el `.bat` (por ejemplo `buildSK.bat`) y pulsar **Compilar**. El registro sale en pantalla.
+3. Lo generado (ROM, `.lst`, `.log`...) se devuelve a la carpeta original y se puede abrir en el emulador.
+
+Cómo funciona: un intérprete mínimo de `.bat` (`BatRunner`: ECHO, SET, CD, IF, GOTO, CALL, `&&`/`||`,
+DEL/COPY/MOVE...) traduce `lua.exe`, `asw.exe`/`asl` y `p2bin.exe` a ejecutables propios compilados para
+Android (armeabi-v7a y arm64) desde el código fuente: Lua 5.4, AS de Clownacy (`asl-releases`, GPL-2) y
+`p2bin` de Clownacy. `skdisasm` trae solo binarios aarch64, por eso hace falta compilarlos también para
+armeabi-v7a. Los scripts `build*.lua` buscan las herramientas por sistema/arquitectura; la app les da
+`BUILD_TOOLS_DIR` y un `uname` que responde "Android".
+
+Las herramientas se descargan y generan con `buildtools/prepare.sh <carpeta>`; el CI lo hace solo
+(`BUILDTOOLS_SRC=<carpeta>` para compilar la APK a mano). Verificado en PC: `buildSK.bat` de skdisasm
+produce la ROM de S&K idéntica a la del build directo. **Sin verificar en el teléfono**: ejecución de los
+binarios desde `nativeLibraryDir`, tiempo y memoria del ensamblado en un Moto C, y programas de PC que no
+sean esos tres (se avisa de que no están disponibles).

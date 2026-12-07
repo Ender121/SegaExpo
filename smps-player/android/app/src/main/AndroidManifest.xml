@@ -25,6 +25,10 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false" />
         <activity
+            android:name=".BuildActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false" />
+        <activity
             android:name=".VramActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false" />

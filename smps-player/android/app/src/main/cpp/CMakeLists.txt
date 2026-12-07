@@ -37,3 +37,9 @@ if(PICODRIVE_DIR)
   add_subdirectory(${S}/../pico ${CMAKE_BINARY_DIR}/pico)
 endif()
 target_link_options(smpsjni PRIVATE -Wl,-z,max-page-size=16384 -Wl,--gc-sections)
+
+# "Compilar disassembly": lua, asl y p2bin como ejecutables (libX.so). Solo si hay -DBUILDTOOLS_SRC.
+set(BUILDTOOLS_SRC "" CACHE PATH "Carpeta creada por smps-player/buildtools/prepare.sh")
+if(BUILDTOOLS_SRC)
+  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../../buildtools ${CMAKE_BINARY_DIR}/buildtools)
+endif()

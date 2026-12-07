@@ -85,6 +85,12 @@ public class EmuActivity extends Activity {
         addPad(root, "C", C, u, Gravity.BOTTOM | Gravity.END, 0, u * 3 / 2);
         addPad(root, "START", START, u, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, 0);
         setContentView(root);
+        final String autoRom = getIntent().getStringExtra("rom");
+        if (autoRom != null) {
+            root.post(new Runnable() { public void run() {
+                try { openRom(Uri.fromFile(new File(autoRom))); } catch (Exception e) { status.setText("Error: " + e.getMessage()); }
+            } });
+        }
     }
 
     private void addPad(FrameLayout root, String label, final int bit, int size, int gravity, int mx, int my) {

@@ -145,3 +145,7 @@ Las herramientas se descargan y generan con `buildtools/prepare.sh <carpeta>`; e
 produce la ROM de S&K idéntica a la del build directo. **Sin verificar en el teléfono**: ejecución de los
 binarios desde `nativeLibraryDir`, tiempo y memoria del ensamblado en un Moto C, y programas de PC que no
 sean esos tres (se avisa de que no están disponibles).
+
+Nota: las etiquetas del `.asm` exportado (`<nombre>_Header`, `<nombre>_FM1`, `<nombre>_Voices`...) usan el
+nombre del archivo guardado. Si metes varias canciones en el mismo disassembly, cada una debe tener un nombre
+distinto; si no, AS da "symbol double defined".

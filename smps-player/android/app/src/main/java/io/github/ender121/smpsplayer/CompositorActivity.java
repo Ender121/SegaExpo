@@ -75,7 +75,7 @@ public class CompositorActivity extends Activity {
         r1.addView(btn("Cargar canción", new View.OnClickListener() { public void onClick(View v) { pick(REQ_SONG); } }), new LinearLayout.LayoutParams(0, -2, 1f));
         r1.addView(btn("Cargar driver .asm", new View.OnClickListener() { public void onClick(View v) { pick(REQ_ASM); } }), new LinearLayout.LayoutParams(0, -2, 1f));
         r1.addView(btn("Exportar .bin", new View.OnClickListener() { public void onClick(View v) { save(REQ_BIN, "cancion.bin"); } }), new LinearLayout.LayoutParams(0, -2, 1f));
-        r1.addView(btn("Exportar .asm", new View.OnClickListener() { public void onClick(View v) { save(REQ_OUT_ASM, "cancion.asm"); } }), new LinearLayout.LayoutParams(0, -2, 1f));
+        r1.addView(btn("Exportar .asm", new View.OnClickListener() { public void onClick(View v) { save(REQ_OUT_ASM, "cancion_" + new java.text.SimpleDateFormat("HHmmss", java.util.Locale.US).format(new java.util.Date()) + ".asm"); } }), new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(r1);
 
         LinearLayout r1b = new LinearLayout(this);
@@ -377,7 +377,7 @@ public class CompositorActivity extends Activity {
                 Toast.makeText(this, "MIDI guardado (" + out.length + " bytes)", Toast.LENGTH_SHORT).show();
             } else if (req == REQ_BIN || req == REQ_OUT_ASM) {
                 applyBpm();
-                byte[] out = req == REQ_BIN ? song.toBinary() : song.toAsm("Cancion").getBytes("UTF-8");
+                byte[] out = req == REQ_BIN ? song.toBinary() : song.toAsm(asmLabel(uri)).getBytes("UTF-8");
                 OutputStream os = getContentResolver().openOutputStream(uri);
                 if (os == null) throw new Exception("no se pudo escribir");
                 try { os.write(out); } finally { os.close(); }
@@ -387,6 +387,19 @@ public class CompositorActivity extends Activity {
         } catch (Exception e) {
             Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
+    }
+
+    /** Prefijo de las etiquetas del .asm: sale del nombre del archivo, para que dos canciones no repitan símbolos. */
+    private String asmLabel(Uri uri) {
+        String n = null;
+        try {
+            android.database.Cursor c = getContentResolver().query(uri, new String[] { android.provider.OpenableColumns.DISPLAY_NAME }, null, null, null);
+            if (c != null) { try { if (c.moveToFirst()) n = c.getString(0); } finally { c.close(); } }
+        } catch (Exception e) { /* se usa el nombre por defecto */ }
+        if (n == null) n = "Cancion";
+        n = n.replaceFirst("\\.[^.]*$", "").replaceAll("[^A-Za-z0-9_]", "_");
+        if (n.isEmpty() || !Character.isLetter(n.charAt(0))) n = "Song_" + n;
+        return n;
     }
 
     /** Carga una canción: .bin SMPS 68k (la exportada por la app o extraída de una ROM) o .asm de canción estilo smps2asm. */

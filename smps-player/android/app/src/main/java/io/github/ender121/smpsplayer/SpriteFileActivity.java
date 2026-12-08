@@ -25,7 +25,7 @@ import java.util.Arrays;
 
 /** Editor de gráficos de archivo: .nem (Nemesis) o crudos (baldosas 4 bits, 32 bytes cada una). */
 public class SpriteFileActivity extends Activity {
-    private static final int REQ_OPEN = 31, REQ_SAVE = 32, REQ_PAL = 33;
+    private static final int REQ_OPEN = 31, REQ_SAVE = 32, REQ_PAL = 33, REQ_ENI = 34;
     private static final int[] COLS = {8, 16, 24, 32, 40};
     private static final int[][] BLOCKS = {{1, 1}, {2, 1}, {1, 2}, {2, 2}, {3, 2}, {2, 3}, {3, 3}, {4, 4}};
 
@@ -40,6 +40,15 @@ public class SpriteFileActivity extends Activity {
     private byte[] palFile;
     private int palLine;
     private boolean dirty;
+    private TileMapView mapView;
+    private ScrollView sv;
+    private boolean showingMap;
+    private byte[] eniFile;
+    private int eniStart;
+    private String eniName = "";
+    private Button viewBtn;
+    private Spinner mapW;
+    private static final int[] MAPW = {8, 16, 20, 28, 32, 40, 64, 128};
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -87,6 +96,24 @@ public class SpriteFileActivity extends Activity {
         r3.addView(blockSpin, lp());
         root.addView(r3);
 
+        LinearLayout r5 = new LinearLayout(this);
+        r5.addView(btn("Cargar mapa Enigma", new View.OnClickListener() { public void onClick(View v) { pick(REQ_ENI); } }), lp());
+        viewBtn = btn("Ver: hoja", new View.OnClickListener() { public void onClick(View v) { setView(!showingMap); } });
+        r5.addView(viewBtn, lp());
+        mapW = new Spinner(this);
+        String[] mn = new String[MAPW.length];
+        for (int i = 0; i < MAPW.length; i++) mn[i] = "Mapa " + MAPW[i] + " de ancho";
+        mapW.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, mn));
+        mapW.setSelection(5);
+        mapW.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) {
+                if (mapView != null && mapView.cols != MAPW[pos]) { mapView.cols = MAPW[pos]; mapView.rebuild(); }
+            }
+            public void onNothingSelected(android.widget.AdapterView<?> p) { }
+        });
+        r5.addView(mapW, lp());
+        root.addView(r5);
+
         LinearLayout r4 = new LinearLayout(this);
         r4.addView(btn("+ baldosa", new View.OnClickListener() { public void onClick(View v) { resize(1); } }), lp());
         r4.addView(btn("− baldosa", new View.OnClickListener() { public void onClick(View v) { resize(-1); } }), lp());
@@ -98,7 +125,12 @@ public class SpriteFileActivity extends Activity {
 
         sheet = new TileSheetView(this);
         sheet.listener = new TileSheetView.OnTile() { public void tile(int t) { editBlock(t); } };
-        ScrollView sv = new ScrollView(this);
+        mapView = new TileMapView(this);
+        mapView.listener = new TileMapView.OnCell() { public void cell(int x, int y, int w) {
+            Toast.makeText(SpriteFileActivity.this, "Celda " + x + "," + y + ": baldosa " + (w & 0x7FF) + ", paleta " + ((w >> 13) & 3)
+                + ((w & 0x8000) != 0 ? ", prioridad" : "") + ((w & 0x800) != 0 ? ", flip X" : "") + ((w & 0x1000) != 0 ? ", flip Y" : ""), Toast.LENGTH_SHORT).show();
+        } };
+        sv = new ScrollView(this);
         sv.addView(sheet, new ScrollView.LayoutParams(-1, -2));
         root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
@@ -149,6 +181,8 @@ public class SpriteFileActivity extends Activity {
                     guess = guess || file.length - bl.consumed < 4;
                 else guess = false;
                 parse(guess);
+            } else if (req == REQ_ENI) {
+                askStart(readAll(u), displayName(u));
             } else if (req == REQ_PAL) {
                 palFile = readAll(u);
                 palLine = 0;
@@ -192,6 +226,8 @@ public class SpriteFileActivity extends Activity {
         saveBtn.setEnabled(true);
         sheet.sel = -1;
         sheet.setData(data, data.length / 32);
+        mapView.tiles = data;
+        if (mapView.words.length > 0) mapView.rebuild();
         info();
     }
 
@@ -206,6 +242,7 @@ public class SpriteFileActivity extends Activity {
         if (n < 1 || n > 4096) return;
         data = Arrays.copyOf(data, n * 32);
         dirty = true;
+        mapView.tiles = data;
         sheet.setData(data, n);
         info();
     }
@@ -244,6 +281,57 @@ public class SpriteFileActivity extends Activity {
             palBtn.setText("Paleta: archivo, línea " + palLine);
         }
         sheet.rebuild();
+        for (int l = 0; l < 4; l++)
+            for (int i = 0; i < 16; i++) {
+                if (palPreset < 0 && palFile != null) {
+                    int o = l * 32 + i * 2;
+                    int w = o + 1 < palFile.length ? ((palFile[o] & 255) << 8) | (palFile[o + 1] & 255) : 0;
+                    mapView.pal[l][i] = (cv((w >> 1) & 7) << 16) | (cv((w >> 5) & 7) << 8) | cv((w >> 9) & 7);
+                } else mapView.pal[l][i] = sheet.pal[i];
+            }
+        mapView.tiles = data;
+        if (mapView.words.length > 0) mapView.rebuild();
+    }
+
+    private void setView(boolean map) {
+        if (map && mapView.words.length == 0) { Toast.makeText(this, "Primero carga un mapa Enigma.", Toast.LENGTH_SHORT).show(); return; }
+        showingMap = map;
+        sv.removeAllViews();
+        if (map) { mapView.tiles = data; mapView.rebuild(); sv.addView(mapView, new ScrollView.LayoutParams(-1, -2)); }
+        else sv.addView(sheet, new ScrollView.LayoutParams(-1, -2));
+        viewBtn.setText("Ver: " + (map ? "mapa" : "hoja"));
+    }
+
+    private void loadEnigma(byte[] f, String nm, int start) {
+        Enigma.Map m = Enigma.decode(f, 0, start);
+        if (m == null || m.words.length == 0) { Toast.makeText(this, "No es un mapa Enigma válido.", Toast.LENGTH_LONG).show(); return; }
+        eniFile = f; eniStart = start; eniName = nm;
+        int n = m.words.length, w = n % 40 == 0 ? 40 : n % 64 == 0 ? 64 : n % 32 == 0 ? 32 : n % 20 == 0 ? 20 : 16;
+        mapView.words = m.words;
+        mapView.cols = w;
+        for (int i = 0; i < MAPW.length; i++) if (MAPW[i] == w) mapW.setSelection(i);
+        mapView.tiles = data;
+        mapView.rebuild();
+        setView(true);
+        status.setText("Mapa " + nm + " — " + n + " entradas (" + w + "×" + (n + w - 1) / w + ")" + (start != 0 ? ", baldosa inicial " + Integer.toHexString(start) : "")
+            + (data.length == 0 ? ". Abre antes los gráficos (.nem o crudo) para ver las baldosas." : ""));
+    }
+
+    private void askStart(final byte[] f, final String nm) {
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setText(Integer.toHexString(eniStart));
+        et.setHint("hex, p. ej. 0 o 2A0");
+        new AlertDialog.Builder(this)
+            .setTitle("Baldosa inicial del mapa")
+            .setMessage("Número (hex) de la baldosa donde el juego carga estos gráficos en la VRAM. Se suma a cada entrada; con 0 se ven los índices tal cual.")
+            .setView(et)
+            .setPositiveButton("Aceptar", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                int v = 0;
+                try { v = Integer.parseInt(et.getText().toString().trim(), 16); } catch (Exception e) { }
+                loadEnigma(f, nm, v);
+            } })
+            .setNegativeButton("Cancelar", null)
+            .show();
     }
 
     private static int cv(int v3) { return v3 * 255 / 7; }

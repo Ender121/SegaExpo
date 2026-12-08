@@ -160,3 +160,11 @@ Paleta: gris, colores o la de un archivo (CRAM de Mega Drive de 32 bytes por lí
 tocando *Paleta*). *+ baldosa* / *− baldosa* añaden o quitan baldosas al final. **Guardar** escribe el mismo
 formato (Nemesis recomprimido, o crudo). Comprobado en PC: los 152 `.nem` de skdisasm se descomprimen, se
 recomprimen y vuelven a dar exactamente los mismos datos.
+
+**Mapas Enigma (.eni)**: en el mismo editor, *Cargar mapa Enigma* descomprime un mapa de baldosas
+(`Enigma.java`, traducción del `EniDec` de s2disasm; comprobado con los 35 `.eni` de skdisasm: todos terminan
+justo donde acaba el archivo) y *Ver: hoja/mapa* alterna entre la hoja de baldosas y el mapa dibujado con las
+baldosas y la paleta cargadas (flips y línea de paleta incluidos; las baldosas que faltan salen en magenta).
+Pide la «baldosa inicial» (la que el juego suma al cargarlo) y el ancho se elige con el selector (se
+adivina: 1120 entradas → 40 de ancho). Tocar una celda muestra su baldosa, paleta y flips. Solo lectura: de
+momento no se recomprime a Enigma.

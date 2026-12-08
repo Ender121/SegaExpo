@@ -182,6 +182,15 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(bld);
+        Button lvl = new Button(this);
+        lvl.setText("Editor de levels (S1 / S2 / S3K)");
+        lvl.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                pauseAudio();
+                startActivity(new Intent(MainActivity.this, LevelActivity.class));
+            }
+        });
+        root.addView(lvl);
         setContentView(root);
     }
 

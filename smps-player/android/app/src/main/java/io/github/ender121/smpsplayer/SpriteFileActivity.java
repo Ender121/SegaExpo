@@ -122,6 +122,10 @@ public class SpriteFileActivity extends Activity {
         r5.addView(saveMapBtn, lp());
         root.addView(r5);
 
+        LinearLayout r6 = new LinearLayout(this);
+        r6.addView(btn("Pintar en el mapa (todo el mapa)", new View.OnClickListener() { public void onClick(View v) { mapPaint(); } }), lp());
+        root.addView(r6);
+
         LinearLayout r4 = new LinearLayout(this);
         r4.addView(btn("+ baldosa", new View.OnClickListener() { public void onClick(View v) { resize(1); } }), lp());
         r4.addView(btn("− baldosa", new View.OnClickListener() { public void onClick(View v) { resize(-1); } }), lp());
@@ -598,5 +602,137 @@ public class SpriteFileActivity extends Activity {
                 refreshMapWords(); mapView.rebuild();
             } })
             .setNegativeButton("Cancelar", null).show();
+    }
+
+    /** Pantalla completa: todo el mapa compuesto como un solo lienzo; lo pintado vuelve a las baldosas. */
+    private void mapPaint() {
+        if (mapView.words.length == 0) { Toast.makeText(this, "Primero carga un mapa Enigma.", Toast.LENGTH_SHORT).show(); return; }
+        if (data.length == 0) { Toast.makeText(this, "Abre antes los gráficos.", Toast.LENGTH_SHORT).show(); return; }
+        final int cols = mapView.cols, rows = mapView.rows(), nt = data.length / 32;
+        final int W = cols * 8, H = rows * 8;
+        final int[] words = mapView.words;
+        final PixelEditor ed = new PixelEditor(this, W, H);
+        ed.lineMap = new byte[cols * rows];
+        ed.pals = mapView.pal;
+        final boolean[] ok = new boolean[cols * rows];
+        final int[] tmp = new int[64];
+        for (int k = 0; k < words.length; k++) {
+            int e = words[k], t = e & 0x7FF, cx = k % cols, cy = k / cols;
+            ed.lineMap[k] = (byte) ((e >> 13) & 3);
+            if (t >= nt) continue;
+            ok[k] = true;
+            PixelEditor.tileToPixels(Arrays.copyOfRange(data, t * 32, t * 32 + 32), tmp, 8, 0, 0);
+            for (int py = 0; py < 8; py++)
+                for (int px = 0; px < 8; px++) {
+                    int sx = (e & 0x800) != 0 ? 7 - px : px, sy = (e & 0x1000) != 0 ? 7 - py : py;
+                    ed.idx[(cy * 8 + py) * W + cx * 8 + px] = tmp[sy * 8 + sx];
+                }
+        }
+        final int[] orig = ed.idx.clone();
+        final int[] pickLine = {0};
+        for (int i = 0; i < 16; i++) ed.pal[i] = mapView.pal[0][i];
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(8, 8, 8, 8);
+        final TextView info = new TextView(this);
+        info.setText("Color 1 (0 = transparente). Los cambios en una baldosa que se repite se ven en todas sus copias al aplicar.");
+        info.setTextSize(11);
+        box.addView(info);
+        final Button[] pk = new Button[16];
+        LinearLayout[] pr = {new LinearLayout(this), new LinearLayout(this)};
+        for (int i = 0; i < 16; i++) {
+            final int ci = i;
+            Button c = new Button(this);
+            c.setText(Integer.toHexString(i).toUpperCase());
+            c.setMinWidth(0); c.setMinimumWidth(0); c.setPadding(0, 0, 0, 0);
+            c.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                ed.sel = ci; if (ed.tool == 1) ed.tool = 0;
+                info.setText("Color " + Integer.toHexString(ci).toUpperCase() + (ci == 0 ? " (transparente)" : ""));
+            } });
+            pk[i] = c;
+            pr[i / 8].addView(c, new LinearLayout.LayoutParams(0, (int) (36 * getResources().getDisplayMetrics().density), 1f));
+        }
+        final Runnable recolor = new Runnable() { public void run() {
+            for (int i = 0; i < 16; i++) {
+                int col = mapView.pal[pickLine[0]][i] | 0xFF000000;
+                pk[i].setBackgroundColor(i == 0 ? 0xFF404040 : col);
+                int lum = ((col >> 16 & 255) * 3 + (col >> 8 & 255) * 6 + (col & 255)) / 10;
+                pk[i].setTextColor(i != 0 && lum > 128 ? 0xFF000000 : 0xFFFFFFFF);
+            }
+        } };
+        recolor.run();
+        box.addView(pr[0]); box.addView(pr[1]);
+
+        LinearLayout tr = new LinearLayout(this);
+        final Button toolB = btn("Lápiz", null);
+        toolB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            ed.pan = false;
+            ed.tool = (ed.tool + 1) % 3;
+            toolB.setText(ed.tool == 0 ? "Lápiz" : ed.tool == 1 ? "Cuentagotas" : "Relleno");
+        } });
+        tr.addView(toolB, lp());
+        final Button panB = btn("Pintar", null);
+        panB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { ed.pan = !ed.pan; panB.setText(ed.pan ? "Mover" : "Pintar"); } });
+        tr.addView(panB, lp());
+        tr.addView(btn("Zoom −", new View.OnClickListener() { public void onClick(View v) {
+            ed.cellPx = Math.max(1, ed.cellPx * 2 / 3); ed.requestLayout(); ed.invalidate(); } }), lp());
+        tr.addView(btn("Zoom +", new View.OnClickListener() { public void onClick(View v) {
+            ed.cellPx = Math.min(80, ed.cellPx * 3 / 2 + 1); ed.requestLayout(); ed.invalidate(); } }), lp());
+        final Button lineB = btn("Colores: paleta 0", null);
+        lineB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            pickLine[0] = (pickLine[0] + 1) & 3; lineB.setText("Colores: paleta " + pickLine[0]); recolor.run(); } });
+        tr.addView(lineB, lp());
+        box.addView(tr);
+        ed.onPick = new PixelEditor.OnPick() { public void picked(int i) {
+            info.setText("Color " + Integer.toHexString(i).toUpperCase() + " tomado"); ed.tool = 0; toolB.setText("Lápiz"); } };
+
+        ed.cellPx = Math.max(1, (getResources().getDisplayMetrics().widthPixels - 40) / W);
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.addView(ed, new HorizontalScrollView.LayoutParams(-2, -2));
+        ScrollView vs = new ScrollView(this);
+        vs.addView(hs);
+        box.addView(vs, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+            .setTitle("Pintar en el mapa (" + cols + "×" + rows + " baldosas)")
+            .setView(box)
+            .setPositiveButton("Aplicar", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int which) {
+                    int[] flat = new int[64];
+                    int changedTiles = 0, shared = 0;
+                    java.util.HashMap<Integer, byte[]> written = new java.util.HashMap<Integer, byte[]>();
+                    for (int k = 0; k < words.length; k++) {
+                        if (!ok[k]) continue;
+                        int cx = k % cols, cy = k / cols;
+                        boolean ch = false;
+                        for (int py = 0; py < 8 && !ch; py++)
+                            for (int px = 0; px < 8; px++)
+                                if (ed.idx[(cy * 8 + py) * W + cx * 8 + px] != orig[(cy * 8 + py) * W + cx * 8 + px]) { ch = true; break; }
+                        if (!ch) continue;
+                        int e = words[k], t = e & 0x7FF;
+                        for (int py = 0; py < 8; py++)
+                            for (int px = 0; px < 8; px++) {
+                                int sx = (e & 0x800) != 0 ? 7 - px : px, sy = (e & 0x1000) != 0 ? 7 - py : py;
+                                flat[sy * 8 + sx] = ed.idx[(cy * 8 + py) * W + cx * 8 + px];
+                            }
+                        byte[] nt2 = new byte[32];
+                        PixelEditor.pixelsToTile(flat, 8, 0, 0, nt2);
+                        byte[] prev = written.get(t);
+                        if (prev != null && !Arrays.equals(prev, nt2)) shared++;
+                        written.put(t, nt2);
+                        System.arraycopy(nt2, 0, data, t * 32, 32);
+                    }
+                    changedTiles = written.size();
+                    if (changedTiles > 0) dirty = true;
+                    sheet.rebuild(); mapView.rebuild(); info();
+                    Toast.makeText(SpriteFileActivity.this, changedTiles + " baldosas modificadas"
+                        + (shared > 0 ? " (" + shared + " con ediciones distintas en copias de la misma baldosa: se quedó la última)" : "") + ". Pulsa Guardar para escribir el archivo.", Toast.LENGTH_LONG).show();
+                }
+            })
+            .setNegativeButton("Cancelar", null)
+            .create();
+        dlg.show();
+        dlg.getWindow().setLayout(-1, -1);
     }
 }

@@ -187,3 +187,11 @@ los de la cabecera (`Starpost Stars`): se recortan a lo que declara.
 - **Guardar mapa**: recomprime a Enigma (`Enigma.encode`). Comprobado con los 35 `.eni` de skdisasm: al
   recomprimir y descomprimir dan las mismas entradas (el resultado ocupa ~13 % más que el original, no usa
   la copia incremental de 6 bits).
+
+**Pintar en el mapa**: con un mapa Enigma cargado, *Pintar en el mapa (todo el mapa)* abre a pantalla
+completa todo el mapa compuesto como un solo lienzo (baldosas, flips y líneas de paleta ya aplicados) para
+pintar sin ir baldosa por baldosa. Herramientas: lápiz, cuentagotas y relleno; *Pintar/Mover* para
+desplazarse, zoom y *Colores: paleta N* para ver los colores de cada línea de paleta. Al *Aplicar*, solo las
+celdas modificadas se escriben en sus baldosas deshaciendo el flip; las copias de una misma baldosa se
+actualizan juntas (si dos copias se editaron distinto, gana la última y se avisa). Luego *Guardar* escribe
+el archivo de gráficos. El editor de píxeles usa ahora un bitmap en caché, así que también va más fluido.

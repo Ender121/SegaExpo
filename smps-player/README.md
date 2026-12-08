@@ -168,3 +168,12 @@ baldosas y la paleta cargadas (flips y línea de paleta incluidos; las baldosas 
 Pide la «baldosa inicial» (la que el juego suma al cargarlo) y el ancho se elige con el selector (se
 adivina: 1120 entradas → 40 de ancho). Tocar una celda muestra su baldosa, paleta y flips. Solo lectura: de
 momento no se recomprime a Enigma.
+
+**Kosinski y KosinskiM**: el editor también abre `.kos` (Kosinski) y `.kosm` (Kosinski con módulos de 0x1000
+bytes, el de Sonic 3&K) y los guarda en el mismo formato (`Kosinski.java`: descompresor según `KosDec` de
+s2disasm, compresor propio). Se detecta por la extensión o por el contenido y el botón *Formato* alterna
+Crudo → Nemesis → Kosinski → KosinskiM. Si los datos no son múltiplo de 32 bytes (p. ej. bloques o
+chunks en `.kos`) los bytes sobrantes se conservan al guardar. Comprobado con skdisasm: los 129 `.kos` y los
+211 `.kosm` se descomprimen terminando justo al final del archivo y al recomprimir dan los mismos datos
+(el compresor ocupa ~0,3 % más que el original). En los `.kosm` el último módulo puede traer más datos que
+los de la cabecera (`Starpost Stars`): se recortan a lo que declara.

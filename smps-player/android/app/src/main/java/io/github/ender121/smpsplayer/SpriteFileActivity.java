@@ -23,7 +23,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Arrays;
 
-/** Editor de gráficos de archivo: .nem (Nemesis) o crudos (baldosas 4 bits, 32 bytes cada una). */
+/** Editor de gráficos de archivo: .nem (Nemesis), .kos (Kosinski), .kosm (Kosinski con módulos) o crudos (baldosas 4 bits, 32 bytes cada una). */
 public class SpriteFileActivity extends Activity {
     private static final int REQ_OPEN = 31, REQ_SAVE = 32, REQ_PAL = 33, REQ_ENI = 34;
     private static final int[] COLS = {8, 16, 24, 32, 40};
@@ -35,7 +35,9 @@ public class SpriteFileActivity extends Activity {
     private Spinner blockSpin;
     private byte[] file, data = new byte[0], tail = new byte[0];
     private String name = "gráficos";
-    private boolean nem;
+    private int fmt;     // 0 crudo, 1 Nemesis, 2 Kosinski, 3 KosinskiM
+    private static final String[] FMT = {"Crudo", "Nemesis", "Kosinski", "KosinskiM"};
+    private static final String[] EXT = {".bin", ".nem", ".kos", ".kosm"};
     private int palPreset;
     private byte[] palFile;
     private int palLine;
@@ -59,7 +61,7 @@ public class SpriteFileActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
 
         LinearLayout r1 = new LinearLayout(this);
-        r1.addView(btn("Abrir .nem / crudo", new View.OnClickListener() { public void onClick(View v) { pick(REQ_OPEN); } }), lp());
+        r1.addView(btn("Abrir .nem/.kos/.kosm/crudo", new View.OnClickListener() { public void onClick(View v) { pick(REQ_OPEN); } }), lp());
         saveBtn = btn("Guardar", new View.OnClickListener() { public void onClick(View v) { save(); } });
         saveBtn.setEnabled(false);
         r1.addView(saveBtn, lp());
@@ -68,7 +70,7 @@ public class SpriteFileActivity extends Activity {
         LinearLayout r2 = new LinearLayout(this);
         fmtBtn = btn("Formato: Nemesis", new View.OnClickListener() { public void onClick(View v) {
             if (file == null) return;
-            parse(!nem);
+            parse((fmt + 1) % 4);
         } });
         r2.addView(fmtBtn, lp());
         palBtn = btn("Paleta: gris", new View.OnClickListener() { public void onClick(View v) { nextPalette(); } });
@@ -120,7 +122,7 @@ public class SpriteFileActivity extends Activity {
         root.addView(r4);
 
         status = new TextView(this);
-        status.setText("Abre un .nem (Nemesis) o un archivo crudo de baldosas. Toca una baldosa para editarla.");
+        status.setText("Abre un .nem, .kos, .kosm o un archivo crudo de baldosas. Toca una baldosa para editarla.");
         root.addView(status);
 
         sheet = new TileSheetView(this);
@@ -175,12 +177,7 @@ public class SpriteFileActivity extends Activity {
             if (req == REQ_OPEN) {
                 file = readAll(u);
                 name = displayName(u);
-                boolean guess = name.toLowerCase(java.util.Locale.ROOT).endsWith(".nem");
-                Nemesis.Block bl = Nemesis.decode(file, 0);
-                if (bl != null && bl.consumed <= file.length && bl.data.length % 32 == 0 && bl.data.length > 0)
-                    guess = guess || file.length - bl.consumed < 4;
-                else guess = false;
-                parse(guess);
+                parse(detect());
             } else if (req == REQ_ENI) {
                 askStart(readAll(u), displayName(u));
             } else if (req == REQ_PAL) {
@@ -189,13 +186,13 @@ public class SpriteFileActivity extends Activity {
                 palPreset = -1;
                 applyPalette();
             } else if (req == REQ_SAVE) {
-                byte[] out = nem ? Nemesis.encode(data) : join(data, tail);
+                byte[] out = encode();
                 if (out == null) throw new Exception("no se pudo comprimir");
                 OutputStream os = getContentResolver().openOutputStream(u, "wt");
                 if (os == null) throw new Exception("no se pudo escribir");
                 try { os.write(out); } finally { os.close(); }
                 dirty = false;
-                Toast.makeText(this, "Guardado (" + out.length + " bytes" + (nem ? ", Nemesis" : ", crudo") + ")", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Guardado (" + out.length + " bytes" + ", " + FMT[fmt] + ")", Toast.LENGTH_LONG).show();
             }
         } catch (Exception e) {
             Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
@@ -208,21 +205,66 @@ public class SpriteFileActivity extends Activity {
         return r;
     }
 
-    private void parse(boolean asNem) {
-        if (asNem) {
+    /** Datos descomprimidos si 'f' es el formato del archivo cargado (consumiendo casi todo el archivo), si no null. */
+    private byte[] tryFmt(int f) {
+        int len = file.length;
+        if (f == 1) {
             Nemesis.Block bl = Nemesis.decode(file, 0);
-            if (bl == null || bl.data.length == 0 || bl.data.length % 32 != 0) {
-                Toast.makeText(this, "No es un bloque Nemesis válido: se abre como crudo.", Toast.LENGTH_LONG).show();
-                asNem = false;
-            } else { data = bl.data; tail = new byte[0]; }
+            return bl != null && bl.data.length > 0 && bl.data.length % 32 == 0 && bl.consumed <= len ? bl.data : null;
         }
-        if (!asNem) {
+        if (f == 2) {
+            Kosinski.Block bl = Kosinski.decode(file, 0);
+            return bl != null && bl.data.length > 0 && bl.consumed <= len + 2 ? bl.data : null;
+        }
+        if (f == 3) {
+            Kosinski.Block bl = Kosinski.decodeModuled(file, 0);
+            return bl != null && bl.data.length > 0 ? bl.data : null;
+        }
+        return null;
+    }
+
+    private int detect() {
+        String n = name.toLowerCase(java.util.Locale.ROOT);
+        int[] order = n.endsWith(".kosm") ? new int[] {3, 1, 2} : n.endsWith(".kos") ? new int[] {2, 3, 1} : n.endsWith(".nem") ? new int[] {1, 3, 2} : new int[] {1, 3, 2};
+        boolean byExt = n.endsWith(".kosm") || n.endsWith(".kos") || n.endsWith(".nem");
+        for (int f : order) {
+            byte[] d = tryFmt(f);
+            if (d == null) continue;
+            // Sin extensión conocida solo se acepta si el flujo ocupa casi todo el archivo (evita falsos positivos con datos crudos).
+            if (byExt || endsNearEnd(f)) return f;
+        }
+        return 0;
+    }
+
+    private boolean endsNearEnd(int f) {
+        int c = f == 1 ? Nemesis.decode(file, 0).consumed : f == 2 ? Kosinski.decode(file, 0).consumed : Kosinski.decodeModuled(file, 0).consumed;
+        return file.length - c >= 0 && file.length - c < 16;
+    }
+
+    private byte[] encode() {
+        if (fmt == 1) return Nemesis.encode(data);
+        if (fmt == 2) return Kosinski.encode(join(data, tail));
+        if (fmt == 3) return Kosinski.encodeModuled(join(data, tail));
+        return join(data, tail);
+    }
+
+    private void parse(int f) {
+        byte[] d = f == 0 ? null : tryFmt(f);
+        if (f != 0 && d == null) {
+            Toast.makeText(this, "No es un bloque " + FMT[f] + " válido: se abre como crudo.", Toast.LENGTH_LONG).show();
+            f = 0;
+        }
+        if (d != null) {
+            if (d.length % 32 != 0) { tail = Arrays.copyOfRange(d, d.length / 32 * 32, d.length); d = Arrays.copyOf(d, d.length / 32 * 32); }
+            else tail = new byte[0];
+            data = d;
+        } else {
             int n = file.length / 32 * 32;
             data = Arrays.copyOf(file, n);
             tail = Arrays.copyOfRange(file, n, file.length);
         }
-        nem = asNem; dirty = false;
-        fmtBtn.setText("Formato: " + (nem ? "Nemesis" : "Crudo"));
+        fmt = f; dirty = false;
+        fmtBtn.setText("Formato: " + FMT[fmt]);
         saveBtn.setEnabled(true);
         sheet.sel = -1;
         sheet.setData(data, data.length / 32);
@@ -232,7 +274,7 @@ public class SpriteFileActivity extends Activity {
     }
 
     private void info() {
-        status.setText(name + " — " + (nem ? "Nemesis" : "crudo") + ", " + data.length / 32 + " baldosas"
+        status.setText(name + " — " + FMT[fmt] + ", " + data.length / 32 + " baldosas"
             + (tail.length > 0 ? " (+" + tail.length + " bytes sueltos)" : "") + (dirty ? " — modificado" : ""));
     }
 
@@ -314,7 +356,7 @@ public class SpriteFileActivity extends Activity {
         mapView.rebuild();
         setView(true);
         status.setText("Mapa " + nm + " — " + n + " entradas (" + w + "×" + (n + w - 1) / w + ")" + (start != 0 ? ", baldosa inicial " + Integer.toHexString(start) : "")
-            + (data.length == 0 ? ". Abre antes los gráficos (.nem o crudo) para ver las baldosas." : ""));
+            + (data.length == 0 ? ". Abre antes los gráficos (.nem, .kos, .kosm o crudo) para ver las baldosas." : ""));
     }
 
     private void askStart(final byte[] f, final String nm) {
@@ -422,7 +464,7 @@ public class SpriteFileActivity extends Activity {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/octet-stream");
-        i.putExtra(Intent.EXTRA_TITLE, base + (nem ? ".nem" : ".bin"));
+        i.putExtra(Intent.EXTRA_TITLE, base + EXT[fmt]);
         startActivityForResult(i, REQ_SAVE);
     }
 }

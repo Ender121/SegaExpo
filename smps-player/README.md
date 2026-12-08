@@ -177,3 +177,13 @@ chunks en `.kos`) los bytes sobrantes se conservan al guardar. Comprobado con sk
 211 `.kosm` se descomprimen terminando justo al final del archivo y al recomprimir dan los mismos datos
 (el compresor ocupa ~0,3 % más que el original). En los `.kosm` el último módulo puede traer más datos que
 los de la cabecera (`Starpost Stars`): se recortan a lo que declara.
+
+**Editar desde el mapa Enigma**: en la vista de mapa, tocar una celda abre un menú:
+- *Editar los gráficos*: abre el editor de píxeles con el bloque de celdas que ves (1×1 … 4×4, el selector
+  «Editar» de arriba), con flips y paleta de la celda aplicados. Al aplicar, los píxeles vuelven a las
+  baldosas deshaciendo el flip, así que los cambios quedan en el `.nem/.kos/.kosm/crudo` cargado (se guarda
+  con *Guardar*). Si una misma baldosa sale varias veces en el bloque, gana la última celda editada.
+- *Cambiar la entrada del mapa*: baldosa, línea de paleta, prioridad y flips de esa celda.
+- **Guardar mapa**: recomprime a Enigma (`Enigma.encode`). Comprobado con los 35 `.eni` de skdisasm: al
+  recomprimir y descomprimir dan las mismas entradas (el resultado ocupa ~13 % más que el original, no usa
+  la copia incremental de 6 bits).

@@ -108,4 +108,73 @@ final class Enigma {
             }
         }
     }
+
+    // ---- compresión ----
+    private static final class Bits {
+        final java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        int acc, n;
+        void put(int v, int bits) {           // MSB primero
+            for (int b = bits - 1; b >= 0; b--) {
+                acc = (acc << 1) | ((v >> b) & 1);
+                if (++n == 8) { o.write(acc); acc = 0; n = 0; }
+            }
+        }
+        void flush() { while (n != 0) put(0, 1); }
+    }
+
+    /** Comprime entradas de mapa (palabras de 16 bits, con baldosa inicial 0). Siempre produce un flujo válido para EniDec. */
+    static byte[] encode(int[] w) {
+        int maxIdx = 0, flags = 0;
+        for (int v : w) { maxIdx = Math.max(maxIdx, v & 0x7FF); flags |= v & 0xF800; }
+        int a5 = 1;
+        while ((1 << a5) <= maxIdx) a5++;
+        int hdr = ((flags & 0x8000) != 0 ? 16 : 0) | ((flags & 0x4000) != 0 ? 8 : 0) | ((flags & 0x2000) != 0 ? 4 : 0)
+                | ((flags & 0x1000) != 0 ? 2 : 0) | ((flags & 0x0800) != 0 ? 1 : 0);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        out.write(a5); out.write(hdr);
+        java.util.HashMap<Integer, Integer> freq = new java.util.HashMap<Integer, Integer>();
+        int a4 = 0, best4 = 0;
+        for (int v : w) { Integer c = freq.get(v); c = c == null ? 1 : c + 1; freq.put(v, c); if (c > best4) { best4 = c; a4 = v; } }
+        out.write(0); out.write(0);                                        // base de copia incremental (sin usar)
+        out.write(a4 >> 8); out.write(a4);                                 // valor más repetido: se copia con códigos de 6 bits
+        Bits b = new Bits();
+        int n = w.length, i = 0;
+        while (i < n) {
+            int rep = 1, inc = 1, dec = 1;
+            while (i + rep < n && rep < 16 && w[i + rep] == w[i]) rep++;
+            while (i + inc < n && inc < 16 && w[i + inc] == ((w[i] + inc) & 0xFFFF)) inc++;
+            while (i + dec < n && dec < 16 && w[i + dec] == ((w[i] - dec) & 0xFFFF)) dec++;
+            int best = Math.max(rep, Math.max(inc, dec));
+            if (w[i] == a4) {
+                b.put(0x10 | (rep - 1), 6);
+                i += rep;
+            } else if (best >= 2) {
+                int type = rep == best ? 0 : inc == best ? 1 : 2;
+                b.put(1, 1); b.put(type, 2); b.put(best - 1, 4);
+                putInline(b, w[i], hdr, a5);
+                i += best;
+            } else {
+                int cnt = 1;      // serie de valores sueltos hasta que empiece una repetición, máx. 15 (16 = marca de fin)
+                while (i + cnt < n && cnt < 15 && w[i + cnt] != a4 && !(i + cnt + 1 < n && (w[i + cnt + 1] == w[i + cnt] || w[i + cnt + 1] == ((w[i + cnt] + 1) & 0xFFFF)))) cnt++;
+                b.put(1, 1); b.put(3, 2); b.put(cnt - 1, 4);
+                for (int k = 0; k < cnt; k++) putInline(b, w[i + k], hdr, a5);
+                i += cnt;
+            }
+        }
+        b.put(0x7F, 7);                                                    // fin
+        b.flush();
+        byte[] bs = b.o.toByteArray();
+        out.write(bs, 0, bs.length);
+        if ((out.size() & 1) != 0) out.write(0);
+        return out.toByteArray();
+    }
+
+    private static void putInline(Bits b, int v, int hdr, int a5) {
+        if ((hdr & 16) != 0) b.put((v >> 15) & 1, 1);
+        if ((hdr & 8) != 0) b.put((v >> 14) & 1, 1);
+        if ((hdr & 4) != 0) b.put((v >> 13) & 1, 1);
+        if ((hdr & 2) != 0) b.put((v >> 12) & 1, 1);
+        if ((hdr & 1) != 0) b.put((v >> 11) & 1, 1);
+        b.put(v & ((1 << a5) - 1), a5);
+    }
 }

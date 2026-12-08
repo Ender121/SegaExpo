@@ -25,7 +25,7 @@ import java.util.Arrays;
 
 /** Editor de gráficos de archivo: .nem (Nemesis), .kos (Kosinski), .kosm (Kosinski con módulos) o crudos (baldosas 4 bits, 32 bytes cada una). */
 public class SpriteFileActivity extends Activity {
-    private static final int REQ_OPEN = 31, REQ_SAVE = 32, REQ_PAL = 33, REQ_ENI = 34;
+    private static final int REQ_OPEN = 31, REQ_SAVE = 32, REQ_PAL = 33, REQ_ENI = 34, REQ_SAVEMAP = 35;
     private static final int[] COLS = {8, 16, 24, 32, 40};
     private static final int[][] BLOCKS = {{1, 1}, {2, 1}, {1, 2}, {2, 2}, {3, 2}, {2, 3}, {3, 3}, {4, 4}};
 
@@ -47,6 +47,9 @@ public class SpriteFileActivity extends Activity {
     private boolean showingMap;
     private byte[] eniFile;
     private int eniStart;
+    private int[] eniWords;      // entradas tal como están en el archivo (baldosa inicial 0)
+    private boolean mapDirty;
+    private Button saveMapBtn;
     private String eniName = "";
     private Button viewBtn;
     private Spinner mapW;
@@ -114,6 +117,9 @@ public class SpriteFileActivity extends Activity {
             public void onNothingSelected(android.widget.AdapterView<?> p) { }
         });
         r5.addView(mapW, lp());
+        saveMapBtn = btn("Guardar mapa", new View.OnClickListener() { public void onClick(View v) { saveMap(); } });
+        saveMapBtn.setEnabled(false);
+        r5.addView(saveMapBtn, lp());
         root.addView(r5);
 
         LinearLayout r4 = new LinearLayout(this);
@@ -128,10 +134,7 @@ public class SpriteFileActivity extends Activity {
         sheet = new TileSheetView(this);
         sheet.listener = new TileSheetView.OnTile() { public void tile(int t) { editBlock(t); } };
         mapView = new TileMapView(this);
-        mapView.listener = new TileMapView.OnCell() { public void cell(int x, int y, int w) {
-            Toast.makeText(SpriteFileActivity.this, "Celda " + x + "," + y + ": baldosa " + (w & 0x7FF) + ", paleta " + ((w >> 13) & 3)
-                + ((w & 0x8000) != 0 ? ", prioridad" : "") + ((w & 0x800) != 0 ? ", flip X" : "") + ((w & 0x1000) != 0 ? ", flip Y" : ""), Toast.LENGTH_SHORT).show();
-        } };
+        mapView.listener = new TileMapView.OnCell() { public void cell(int x, int y, int w) { cellMenu(x, y, w); } };
         sv = new ScrollView(this);
         sv.addView(sheet, new ScrollView.LayoutParams(-1, -2));
         root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -180,6 +183,13 @@ public class SpriteFileActivity extends Activity {
                 parse(detect());
             } else if (req == REQ_ENI) {
                 askStart(readAll(u), displayName(u));
+            } else if (req == REQ_SAVEMAP) {
+                byte[] out = Enigma.encode(eniWords);
+                OutputStream os = getContentResolver().openOutputStream(u, "wt");
+                if (os == null) throw new Exception("no se pudo escribir");
+                try { os.write(out); } finally { os.close(); }
+                mapDirty = false;
+                Toast.makeText(this, "Mapa guardado (" + out.length + " bytes, Enigma)", Toast.LENGTH_LONG).show();
             } else if (req == REQ_PAL) {
                 palFile = readAll(u);
                 palLine = 0;
@@ -345,11 +355,12 @@ public class SpriteFileActivity extends Activity {
     }
 
     private void loadEnigma(byte[] f, String nm, int start) {
-        Enigma.Map m = Enigma.decode(f, 0, start);
+        Enigma.Map m = Enigma.decode(f, 0, 0);
         if (m == null || m.words.length == 0) { Toast.makeText(this, "No es un mapa Enigma válido.", Toast.LENGTH_LONG).show(); return; }
         eniFile = f; eniStart = start; eniName = nm;
         int n = m.words.length, w = n % 40 == 0 ? 40 : n % 64 == 0 ? 64 : n % 32 == 0 ? 32 : n % 20 == 0 ? 20 : 16;
-        mapView.words = m.words;
+        eniWords = m.words; mapDirty = false; saveMapBtn.setEnabled(true);
+        refreshMapWords();
         mapView.cols = w;
         for (int i = 0; i < MAPW.length; i++) if (MAPW[i] == w) mapW.setSelection(i);
         mapView.tiles = data;
@@ -357,6 +368,12 @@ public class SpriteFileActivity extends Activity {
         setView(true);
         status.setText("Mapa " + nm + " — " + n + " entradas (" + w + "×" + (n + w - 1) / w + ")" + (start != 0 ? ", baldosa inicial " + Integer.toHexString(start) : "")
             + (data.length == 0 ? ". Abre antes los gráficos (.nem, .kos, .kosm o crudo) para ver las baldosas." : ""));
+    }
+
+    private void refreshMapWords() {
+        int[] d = new int[eniWords.length];
+        for (int i = 0; i < d.length; i++) d[i] = (eniWords[i] + eniStart) & 0xFFFF;
+        mapView.words = d;
     }
 
     private void askStart(final byte[] f, final String nm) {
@@ -378,24 +395,8 @@ public class SpriteFileActivity extends Activity {
 
     private static int cv(int v3) { return v3 * 255 / 7; }
 
-    private void editBlock(int tile) {
-        final int bw = BLOCKS[blockSpin.getSelectedItemPosition()][0], bh = BLOCKS[blockSpin.getSelectedItemPosition()][1];
-        final int cols = sheet.cols, total = data.length / 32;
-        final int w = bw * 8, h = bh * 8;
-        final int tx = tile % cols, ty = tile / cols;
-        final PixelEditor ed = new PixelEditor(this, w, h);
-        System.arraycopy(sheet.pal, 0, ed.pal, 0, 16);
-        for (int i = 1; i < 16; i++) ed.pal[i] |= 0xFF000000;
-        final int[] map = new int[bw * bh];
-        for (int cy = 0; cy < bh; cy++)
-            for (int cx = 0; cx < bw; cx++) {
-                int t = (ty + cy) * cols + tx + cx;
-                boolean ok = tx + cx < cols && t < total;
-                map[cy * bw + cx] = ok ? t : -1;
-                if (ok) PixelEditor.tileToPixels(Arrays.copyOfRange(data, t * 32, t * 32 + 32), ed.idx, w, cx * 8, cy * 8);
-            }
-        sheet.sel = tile; sheet.selW = bw; sheet.selH = bh; sheet.invalidate();
-
+    /** Paleta de 16 colores, zoom y la cuadrícula de píxeles dentro de un ScrollView. */
+    private ScrollView editorView(final PixelEditor ed, int w) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(16, 8, 16, 8);
@@ -434,6 +435,28 @@ public class SpriteFileActivity extends Activity {
         box.addView(hsv);
         ScrollView dsv = new ScrollView(this);
         dsv.addView(box);
+        return dsv;
+    }
+
+    private void editBlock(int tile) {
+        final int bw = BLOCKS[blockSpin.getSelectedItemPosition()][0], bh = BLOCKS[blockSpin.getSelectedItemPosition()][1];
+        final int cols = sheet.cols, total = data.length / 32;
+        final int w = bw * 8, h = bh * 8;
+        final int tx = tile % cols, ty = tile / cols;
+        final PixelEditor ed = new PixelEditor(this, w, h);
+        System.arraycopy(sheet.pal, 0, ed.pal, 0, 16);
+        for (int i = 1; i < 16; i++) ed.pal[i] |= 0xFF000000;
+        final int[] map = new int[bw * bh];
+        for (int cy = 0; cy < bh; cy++)
+            for (int cx = 0; cx < bw; cx++) {
+                int t = (ty + cy) * cols + tx + cx;
+                boolean ok = tx + cx < cols && t < total;
+                map[cy * bw + cx] = ok ? t : -1;
+                if (ok) PixelEditor.tileToPixels(Arrays.copyOfRange(data, t * 32, t * 32 + 32), ed.idx, w, cx * 8, cy * 8);
+            }
+        sheet.sel = tile; sheet.selW = bw; sheet.selH = bh; sheet.invalidate();
+
+        ScrollView dsv = editorView(ed, w);
 
         new AlertDialog.Builder(this)
             .setTitle("Baldosa " + tile + (bw * bh > 1 ? " (" + bw + "×" + bh + ")" : ""))
@@ -466,5 +489,114 @@ public class SpriteFileActivity extends Activity {
         i.setType("application/octet-stream");
         i.putExtra(Intent.EXTRA_TITLE, base + EXT[fmt]);
         startActivityForResult(i, REQ_SAVE);
+    }
+
+    private void saveMap() {
+        if (eniWords == null) return;
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/octet-stream");
+        i.putExtra(Intent.EXTRA_TITLE, (eniName.isEmpty() ? "mapa" : eniName.replaceFirst("\\.[^.]*$", "")) + ".eni");
+        startActivityForResult(i, REQ_SAVEMAP);
+    }
+
+    private void cellMenu(final int x, final int y, final int w) {
+        final int bw = BLOCKS[blockSpin.getSelectedItemPosition()][0], bh = BLOCKS[blockSpin.getSelectedItemPosition()][1];
+        String info = "Celda " + x + "," + y + " — baldosa " + (w & 0x7FF) + ", paleta " + ((w >> 13) & 3)
+            + ((w & 0x8000) != 0 ? ", prioridad" : "") + ((w & 0x800) != 0 ? ", flip X" : "") + ((w & 0x1000) != 0 ? ", flip Y" : "");
+        new AlertDialog.Builder(this).setTitle(info)
+            .setItems(new String[] { "Editar los gráficos (" + bw + "×" + bh + " celdas, según «Editar» de arriba)", "Cambiar la entrada del mapa (baldosa, paleta, flips)" },
+                new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int which) {
+                    if (which == 0) editFromMap(x, y); else editEntry(x, y);
+                } })
+            .setNegativeButton("Cerrar", null).show();
+    }
+
+    /** Edita los píxeles tal como se ven en el mapa (con flips); al aplicar se escriben en las baldosas deshaciendo el flip. */
+    private void editFromMap(int x, int y) {
+        if (data.length == 0) { Toast.makeText(this, "Abre antes los gráficos.", Toast.LENGTH_SHORT).show(); return; }
+        final int bw = BLOCKS[blockSpin.getSelectedItemPosition()][0], bh = BLOCKS[blockSpin.getSelectedItemPosition()][1];
+        final int cols = mapView.cols, w = bw * 8, h = bh * 8, nt = data.length / 32;
+        final int[] cells = new int[bw * bh];            // índice en el mapa o -1
+        final PixelEditor ed = new PixelEditor(this, w, h);
+        int first = (y * cols + x < mapView.words.length) ? mapView.words[y * cols + x] : 0;
+        int line = (first >> 13) & 3;
+        for (int i = 0; i < 16; i++) ed.pal[i] = mapView.pal[line][i] | 0xFF000000;
+        final int[] tmp = new int[64];
+        for (int cy = 0; cy < bh; cy++)
+            for (int cx = 0; cx < bw; cx++) {
+                int k = (y + cy) * cols + x + cx;
+                boolean ok = x + cx < cols && k < mapView.words.length && (mapView.words[k] & 0x7FF) < nt;
+                cells[cy * bw + cx] = ok ? k : -1;
+                if (!ok) continue;
+                int e = mapView.words[k], t = e & 0x7FF;
+                PixelEditor.tileToPixels(Arrays.copyOfRange(data, t * 32, t * 32 + 32), tmp, 8, 0, 0);
+                for (int py = 0; py < 8; py++)
+                    for (int px = 0; px < 8; px++) {
+                        int sx = (e & 0x800) != 0 ? 7 - px : px, sy = (e & 0x1000) != 0 ? 7 - py : py;
+                        ed.idx[(cy * 8 + py) * w + cx * 8 + px] = tmp[sy * 8 + sx];
+                    }
+            }
+        ScrollView dsv = editorView(ed, w);
+        new AlertDialog.Builder(this)
+            .setTitle("Gráficos desde el mapa (" + bw + "×" + bh + ")")
+            .setView(dsv)
+            .setPositiveButton("Aplicar", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int which) {
+                    int[] flat = new int[64];
+                    for (int cy = 0; cy < bh; cy++)
+                        for (int cx = 0; cx < bw; cx++) {
+                            int k = cells[cy * bw + cx];
+                            if (k < 0) continue;
+                            int e = mapView.words[k], t = e & 0x7FF;
+                            for (int py = 0; py < 8; py++)
+                                for (int px = 0; px < 8; px++) {
+                                    int sx = (e & 0x800) != 0 ? 7 - px : px, sy = (e & 0x1000) != 0 ? 7 - py : py;
+                                    flat[sy * 8 + sx] = ed.idx[(cy * 8 + py) * w + cx * 8 + px];
+                                }
+                            byte[] nt2 = new byte[32];
+                            PixelEditor.pixelsToTile(flat, 8, 0, 0, nt2);
+                            if (!Arrays.equals(nt2, Arrays.copyOfRange(data, t * 32, t * 32 + 32))) {
+                                System.arraycopy(nt2, 0, data, t * 32, 32);
+                                dirty = true;
+                            }
+                        }
+                    sheet.rebuild(); mapView.rebuild(); info();
+                }
+            })
+            .setNegativeButton("Cancelar", null)
+            .show();
+    }
+
+    /** Cambia a mano la entrada del mapa de una celda: baldosa, línea de paleta, prioridad y flips. */
+    private void editEntry(final int x, final int y) {
+        final int k = y * mapView.cols + x;
+        if (k >= eniWords.length) return;
+        final int e = eniWords[k];
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(24, 8, 24, 8);
+        TextView t1 = new TextView(this);
+        t1.setText("Baldosa (hex, tal como está en el archivo; la baldosa inicial " + Integer.toHexString(eniStart) + " se suma al verlo)");
+        box.addView(t1);
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setText(Integer.toHexString(e & 0x7FF));
+        box.addView(et);
+        final Spinner ps = new Spinner(this);
+        ps.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, new String[] { "Paleta 0", "Paleta 1", "Paleta 2", "Paleta 3" }));
+        ps.setSelection((e >> 13) & 3);
+        box.addView(ps);
+        final android.widget.CheckBox pr = new android.widget.CheckBox(this); pr.setText("Prioridad alta"); pr.setChecked((e & 0x8000) != 0); box.addView(pr);
+        final android.widget.CheckBox fx = new android.widget.CheckBox(this); fx.setText("Flip horizontal"); fx.setChecked((e & 0x800) != 0); box.addView(fx);
+        final android.widget.CheckBox fy = new android.widget.CheckBox(this); fy.setText("Flip vertical"); fy.setChecked((e & 0x1000) != 0); box.addView(fy);
+        new AlertDialog.Builder(this).setTitle("Entrada del mapa " + x + "," + y).setView(box)
+            .setPositiveButton("Aplicar", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int which) {
+                int t = e & 0x7FF;
+                try { t = Integer.parseInt(et.getText().toString().trim(), 16) & 0x7FF; } catch (Exception ex) { }
+                eniWords[k] = (pr.isChecked() ? 0x8000 : 0) | (ps.getSelectedItemPosition() << 13) | (fy.isChecked() ? 0x1000 : 0) | (fx.isChecked() ? 0x800 : 0) | t;
+                mapDirty = true;
+                refreshMapWords(); mapView.rebuild();
+            } })
+            .setNegativeButton("Cancelar", null).show();
     }
 }

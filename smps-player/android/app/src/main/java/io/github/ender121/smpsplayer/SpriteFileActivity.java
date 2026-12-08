@@ -1,0 +1,340 @@
+package io.github.ender121.smpsplayer;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.view.View;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.Arrays;
+
+/** Editor de gráficos de archivo: .nem (Nemesis) o crudos (baldosas 4 bits, 32 bytes cada una). */
+public class SpriteFileActivity extends Activity {
+    private static final int REQ_OPEN = 31, REQ_SAVE = 32, REQ_PAL = 33;
+    private static final int[] COLS = {8, 16, 24, 32, 40};
+    private static final int[][] BLOCKS = {{1, 1}, {2, 1}, {1, 2}, {2, 2}, {3, 2}, {2, 3}, {3, 3}, {4, 4}};
+
+    private TextView status;
+    private TileSheetView sheet;
+    private Button fmtBtn, palBtn, saveBtn;
+    private Spinner blockSpin;
+    private byte[] file, data = new byte[0], tail = new byte[0];
+    private String name = "gráficos";
+    private boolean nem;
+    private int palPreset;
+    private byte[] palFile;
+    private int palLine;
+    private boolean dirty;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        float d = getResources().getDisplayMetrics().density;
+        int pad = (int) (8 * d);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, pad, pad, pad);
+
+        LinearLayout r1 = new LinearLayout(this);
+        r1.addView(btn("Abrir .nem / crudo", new View.OnClickListener() { public void onClick(View v) { pick(REQ_OPEN); } }), lp());
+        saveBtn = btn("Guardar", new View.OnClickListener() { public void onClick(View v) { save(); } });
+        saveBtn.setEnabled(false);
+        r1.addView(saveBtn, lp());
+        root.addView(r1);
+
+        LinearLayout r2 = new LinearLayout(this);
+        fmtBtn = btn("Formato: Nemesis", new View.OnClickListener() { public void onClick(View v) {
+            if (file == null) return;
+            parse(!nem);
+        } });
+        r2.addView(fmtBtn, lp());
+        palBtn = btn("Paleta: gris", new View.OnClickListener() { public void onClick(View v) { nextPalette(); } });
+        r2.addView(palBtn, lp());
+        r2.addView(btn("Cargar paleta", new View.OnClickListener() { public void onClick(View v) { pick(REQ_PAL); } }), lp());
+        root.addView(r2);
+
+        LinearLayout r3 = new LinearLayout(this);
+        final Spinner cs = new Spinner(this);
+        String[] cn = new String[COLS.length];
+        for (int i = 0; i < COLS.length; i++) cn[i] = COLS[i] + " columnas";
+        cs.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, cn));
+        cs.setSelection(1);
+        cs.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) {
+                if (sheet != null && sheet.cols != COLS[pos]) { sheet.cols = COLS[pos]; sheet.rebuild(); sheet.requestLayout(); }
+            }
+            public void onNothingSelected(android.widget.AdapterView<?> p) { }
+        });
+        r3.addView(cs, lp());
+        blockSpin = new Spinner(this);
+        String[] bn = new String[BLOCKS.length];
+        for (int i = 0; i < BLOCKS.length; i++) bn[i] = "Editar " + BLOCKS[i][0] + "×" + BLOCKS[i][1];
+        blockSpin.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, bn));
+        r3.addView(blockSpin, lp());
+        root.addView(r3);
+
+        LinearLayout r4 = new LinearLayout(this);
+        r4.addView(btn("+ baldosa", new View.OnClickListener() { public void onClick(View v) { resize(1); } }), lp());
+        r4.addView(btn("− baldosa", new View.OnClickListener() { public void onClick(View v) { resize(-1); } }), lp());
+        root.addView(r4);
+
+        status = new TextView(this);
+        status.setText("Abre un .nem (Nemesis) o un archivo crudo de baldosas. Toca una baldosa para editarla.");
+        root.addView(status);
+
+        sheet = new TileSheetView(this);
+        sheet.listener = new TileSheetView.OnTile() { public void tile(int t) { editBlock(t); } };
+        ScrollView sv = new ScrollView(this);
+        sv.addView(sheet, new ScrollView.LayoutParams(-1, -2));
+        root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
+        setContentView(root);
+        applyPalette();
+    }
+
+    private Button btn(String t, View.OnClickListener l) {
+        Button x = new Button(this);
+        x.setText(t); x.setTextSize(12); x.setOnClickListener(l);
+        return x;
+    }
+    private static LinearLayout.LayoutParams lp() { return new LinearLayout.LayoutParams(0, -2, 1f); }
+
+    private void pick(int req) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        startActivityForResult(i, req);
+    }
+
+    private byte[] readAll(Uri u) throws Exception {
+        InputStream in = getContentResolver().openInputStream(u);
+        if (in == null) throw new Exception("no se pudo abrir el archivo");
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        try {
+            byte[] buf = new byte[65536]; int n;
+            while ((n = in.read(buf)) > 0) { bo.write(buf, 0, n); if (bo.size() > 8 << 20) throw new Exception("archivo demasiado grande"); }
+        } finally { in.close(); }
+        return bo.toByteArray();
+    }
+
+    private String displayName(Uri u) {
+        Cursor c = getContentResolver().query(u, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null);
+        try { if (c != null && c.moveToFirst()) return c.getString(0); } finally { if (c != null) c.close(); }
+        return "gráficos";
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data0) {
+        if (res != RESULT_OK || data0 == null || data0.getData() == null) return;
+        Uri u = data0.getData();
+        try {
+            if (req == REQ_OPEN) {
+                file = readAll(u);
+                name = displayName(u);
+                boolean guess = name.toLowerCase(java.util.Locale.ROOT).endsWith(".nem");
+                Nemesis.Block bl = Nemesis.decode(file, 0);
+                if (bl != null && bl.consumed <= file.length && bl.data.length % 32 == 0 && bl.data.length > 0)
+                    guess = guess || file.length - bl.consumed < 4;
+                else guess = false;
+                parse(guess);
+            } else if (req == REQ_PAL) {
+                palFile = readAll(u);
+                palLine = 0;
+                palPreset = -1;
+                applyPalette();
+            } else if (req == REQ_SAVE) {
+                byte[] out = nem ? Nemesis.encode(data) : join(data, tail);
+                if (out == null) throw new Exception("no se pudo comprimir");
+                OutputStream os = getContentResolver().openOutputStream(u, "wt");
+                if (os == null) throw new Exception("no se pudo escribir");
+                try { os.write(out); } finally { os.close(); }
+                dirty = false;
+                Toast.makeText(this, "Guardado (" + out.length + " bytes" + (nem ? ", Nemesis" : ", crudo") + ")", Toast.LENGTH_LONG).show();
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static byte[] join(byte[] a, byte[] b) {
+        byte[] r = Arrays.copyOf(a, a.length + b.length);
+        System.arraycopy(b, 0, r, a.length, b.length);
+        return r;
+    }
+
+    private void parse(boolean asNem) {
+        if (asNem) {
+            Nemesis.Block bl = Nemesis.decode(file, 0);
+            if (bl == null || bl.data.length == 0 || bl.data.length % 32 != 0) {
+                Toast.makeText(this, "No es un bloque Nemesis válido: se abre como crudo.", Toast.LENGTH_LONG).show();
+                asNem = false;
+            } else { data = bl.data; tail = new byte[0]; }
+        }
+        if (!asNem) {
+            int n = file.length / 32 * 32;
+            data = Arrays.copyOf(file, n);
+            tail = Arrays.copyOfRange(file, n, file.length);
+        }
+        nem = asNem; dirty = false;
+        fmtBtn.setText("Formato: " + (nem ? "Nemesis" : "Crudo"));
+        saveBtn.setEnabled(true);
+        sheet.sel = -1;
+        sheet.setData(data, data.length / 32);
+        info();
+    }
+
+    private void info() {
+        status.setText(name + " — " + (nem ? "Nemesis" : "crudo") + ", " + data.length / 32 + " baldosas"
+            + (tail.length > 0 ? " (+" + tail.length + " bytes sueltos)" : "") + (dirty ? " — modificado" : ""));
+    }
+
+    private void resize(int delta) {
+        if (file == null) return;
+        int n = data.length / 32 + delta;
+        if (n < 1 || n > 4096) return;
+        data = Arrays.copyOf(data, n * 32);
+        dirty = true;
+        sheet.setData(data, n);
+        info();
+    }
+
+    private static final int[][] PRESETS = {
+        gray(), {
+        0x000000, 0x242424, 0x6D6D6D, 0xB6B6B6, 0xFFFFFF, 0xFF0000, 0xFF9200, 0xFFDB00, 0x00B600, 0x00DB92, 0x0092FF, 0x0000FF, 0x9200FF, 0xFF00DB, 0xB66D49, 0x6D4924 } };
+    private static final String[] PRESET_NAMES = {"gris", "colores"};
+
+    private static int[] gray() {
+        int[] g = new int[16];
+        for (int i = 0; i < 16; i++) g[i] = (i * 17) * 0x010101;
+        return g;
+    }
+
+    private void nextPalette() {
+        if (palFile != null && palFile.length >= 64 && palPreset == -1) {
+            int lines = Math.min(4, palFile.length / 32);
+            palLine++;
+            if (palLine >= lines) { palLine = 0; palPreset = 0; }
+        } else palPreset = (palPreset + 1) % PRESETS.length;
+        applyPalette();
+    }
+
+    private void applyPalette() {
+        int[] pal = sheet.pal;
+        if (palPreset >= 0) {
+            for (int i = 0; i < 16; i++) pal[i] = PRESETS[palPreset][i];
+            palBtn.setText("Paleta: " + PRESET_NAMES[palPreset]);
+        } else if (palFile != null) {
+            for (int i = 0; i < 16; i++) {
+                int o = palLine * 32 + i * 2;
+                int w = o + 1 < palFile.length ? ((palFile[o] & 255) << 8) | (palFile[o + 1] & 255) : 0;
+                pal[i] = (cv((w >> 1) & 7) << 16) | (cv((w >> 5) & 7) << 8) | cv((w >> 9) & 7);
+            }
+            palBtn.setText("Paleta: archivo, línea " + palLine);
+        }
+        sheet.rebuild();
+    }
+
+    private static int cv(int v3) { return v3 * 255 / 7; }
+
+    private void editBlock(int tile) {
+        final int bw = BLOCKS[blockSpin.getSelectedItemPosition()][0], bh = BLOCKS[blockSpin.getSelectedItemPosition()][1];
+        final int cols = sheet.cols, total = data.length / 32;
+        final int w = bw * 8, h = bh * 8;
+        final int tx = tile % cols, ty = tile / cols;
+        final PixelEditor ed = new PixelEditor(this, w, h);
+        System.arraycopy(sheet.pal, 0, ed.pal, 0, 16);
+        for (int i = 1; i < 16; i++) ed.pal[i] |= 0xFF000000;
+        final int[] map = new int[bw * bh];
+        for (int cy = 0; cy < bh; cy++)
+            for (int cx = 0; cx < bw; cx++) {
+                int t = (ty + cy) * cols + tx + cx;
+                boolean ok = tx + cx < cols && t < total;
+                map[cy * bw + cx] = ok ? t : -1;
+                if (ok) PixelEditor.tileToPixels(Arrays.copyOfRange(data, t * 32, t * 32 + 32), ed.idx, w, cx * 8, cy * 8);
+            }
+        sheet.sel = tile; sheet.selW = bw; sheet.selH = bh; sheet.invalidate();
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(16, 8, 16, 8);
+        final TextView sel = new TextView(this);
+        sel.setText("Color 1 seleccionado (0 = transparente)");
+        box.addView(sel);
+        LinearLayout[] rows = {new LinearLayout(this), new LinearLayout(this)};
+        for (int i = 0; i < 16; i++) {
+            final int ci = i;
+            Button c = new Button(this);
+            c.setText(Integer.toHexString(i).toUpperCase());
+            c.setMinWidth(0); c.setMinimumWidth(0); c.setPadding(0, 0, 0, 0);
+            c.setBackgroundColor(i == 0 ? 0xFF404040 : ed.pal[i]);
+            int lum = ((ed.pal[i] >> 16 & 255) * 3 + (ed.pal[i] >> 8 & 255) * 6 + (ed.pal[i] & 255)) / 10;
+            c.setTextColor(i != 0 && lum > 128 ? 0xFF000000 : 0xFFFFFFFF);
+            c.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { ed.sel = ci; sel.setText("Color " + Integer.toHexString(ci).toUpperCase() + " seleccionado" + (ci == 0 ? " (transparente)" : "")); }
+            });
+            rows[i / 8].addView(c, new LinearLayout.LayoutParams(0, (int) (40 * getResources().getDisplayMetrics().density), 1f));
+        }
+        box.addView(rows[0]);
+        box.addView(rows[1]);
+        ed.cellPx = Math.max(8, (getResources().getDisplayMetrics().widthPixels - 120) / w);
+        LinearLayout zr = new LinearLayout(this);
+        zr.addView(btn("Zoom −", new View.OnClickListener() {
+            public void onClick(View v) { ed.cellPx = Math.max(4, ed.cellPx * 2 / 3); ed.requestLayout(); ed.invalidate(); } }), lp());
+        zr.addView(btn("Zoom +", new View.OnClickListener() {
+            public void onClick(View v) { ed.cellPx = Math.min(160, ed.cellPx * 3 / 2 + 1); ed.requestLayout(); ed.invalidate(); } }), lp());
+        final Button mv = btn("Pintar", null);
+        mv.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { ed.pan = !ed.pan; mv.setText(ed.pan ? "Mover" : "Pintar"); } });
+        zr.addView(mv, lp());
+        box.addView(zr);
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.addView(ed, new HorizontalScrollView.LayoutParams(-2, -2));
+        box.addView(hsv);
+        ScrollView dsv = new ScrollView(this);
+        dsv.addView(box);
+
+        new AlertDialog.Builder(this)
+            .setTitle("Baldosa " + tile + (bw * bh > 1 ? " (" + bw + "×" + bh + ")" : ""))
+            .setView(dsv)
+            .setPositiveButton("Aplicar", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int which) {
+                    for (int cy = 0; cy < bh; cy++)
+                        for (int cx = 0; cx < bw; cx++) {
+                            int t = map[cy * bw + cx];
+                            if (t < 0) continue;
+                            byte[] nt = new byte[32];
+                            PixelEditor.pixelsToTile(ed.idx, w, cx * 8, cy * 8, nt);
+                            if (!Arrays.equals(nt, Arrays.copyOfRange(data, t * 32, t * 32 + 32))) {
+                                System.arraycopy(nt, 0, data, t * 32, 32);
+                                dirty = true;
+                            }
+                        }
+                    sheet.rebuild(); info();
+                }
+            })
+            .setNegativeButton("Cancelar", null)
+            .show();
+    }
+
+    private void save() {
+        if (file == null) return;
+        String base = name.replaceFirst("\\.[^.]*$", "");
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/octet-stream");
+        i.putExtra(Intent.EXTRA_TITLE, base + (nem ? ".nem" : ".bin"));
+        startActivityForResult(i, REQ_SAVE);
+    }
+}

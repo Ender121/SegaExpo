@@ -164,6 +164,15 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(comp);
+        Button spr = new Button(this);
+        spr.setText("Editor de sprites (.nem / crudos)");
+        spr.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                pauseAudio();
+                startActivity(new Intent(MainActivity.this, SpriteFileActivity.class));
+            }
+        });
+        root.addView(spr);
         Button bld = new Button(this);
         bld.setText("Compilar disassembly (.bat)");
         bld.setOnClickListener(new View.OnClickListener() {

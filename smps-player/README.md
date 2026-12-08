@@ -149,3 +149,14 @@ sean esos tres (se avisa de que no están disponibles).
 Nota: las etiquetas del `.asm` exportado (`<nombre>_Header`, `<nombre>_FM1`, `<nombre>_Voices`...) usan el
 nombre del archivo guardado. Si metes varias canciones en el mismo disassembly, cada una debe tener un nombre
 distinto; si no, AS da "symbol double defined".
+
+## Editor de sprites .nem y crudos
+
+Botón **Editor de sprites (.nem / crudos)** de la pantalla principal: abre un `.nem` (Nemesis, el de
+Sonic 1/2/3&K) o un archivo crudo de baldosas (4 bits, 32 bytes por baldosa de 8x8) y lo muestra como hoja
+de baldosas (8–40 columnas). Se detecta el formato solo y se puede forzar con el botón *Formato*.
+Tocar una baldosa abre el editor de píxeles (bloques de 1×1 hasta 4×4 baldosas tal como se ven en la hoja).
+Paleta: gris, colores o la de un archivo (CRAM de Mega Drive de 32 bytes por línea; se cambia de línea
+tocando *Paleta*). *+ baldosa* / *− baldosa* añaden o quitan baldosas al final. **Guardar** escribe el mismo
+formato (Nemesis recomprimido, o crudo). Comprobado en PC: los 152 `.nem` de skdisasm se descomprimen, se
+recomprimen y vuelven a dar exactamente los mismos datos.

@@ -191,6 +191,15 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(lvl);
+        Button a2c = new Button(this);
+        a2c.setText("Convertidor ASM → C (SGDK)");
+        a2c.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                pauseAudio();
+                startActivity(new Intent(MainActivity.this, AsmToCActivity.class));
+            }
+        });
+        root.addView(a2c);
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
         sv.addView(root);
         setContentView(sv);

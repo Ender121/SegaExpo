@@ -211,3 +211,13 @@ S2 baldosas Nemesis, bloques/chunks/layout Kosinski; S3K baldosas KosinskiM, blo
 
 Verificado en servidor con ida y vuelta byte a byte de los archivos reales del disassembly (layout, objetos, anillos, compresiones);
 en el teléfono aún no está probado. Los formatos de chunk, bloque, objeto y layout se contrastaron con el código fuente de SonLVL.
+
+## Convertidor ASM → C (SGDK)
+
+Botón **Convertidor ASM → C (SGDK)**: abrís un `.asm` de 68000 en sintaxis AS (por ejemplo un objeto de `_incObj` de s1disasm) y genera un `.c` para SGDK.
+
+Es una **traducción fiel**, no una decompilación "bonita": cada rutina (etiqueta global) pasa a una función C; los registros `d0–d7/a0–a7` son variables globales; las etiquetas locales son `goto`; `bsr/jsr` son llamadas; las condiciones se arman a partir de la última instrucción que tocó los flags (`cmp`, `tst`, `add`…); las tablas de saltos (`dc.w Rutina-Tabla`) pasan a un arreglo de punteros a función; los `dc.b/w/l` pasan a arreglos; `if/else/endif` pasan a `#if`. Cada instrucción lleva su línea original como comentario.
+
+Lo que no sabe traducir (flags que vienen de otra rutina, `bsr` a etiquetas locales, datos mezclados con código, instrucciones de supervisor) queda como comentario `TODO`. Las constantes (`equ`) pasan a `#define`; los símbolos que vienen de otros archivos hay que definirlos.
+
+Probado con los 127 archivos de `_incObj` de s1disasm (16 391 instrucciones, 111 pendientes): 126 compilan como C sin errores. Se comprobó el comportamiento con un caso de prueba (bucle, flags, `ext`, `swap`, `neg`).

@@ -33,6 +33,10 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false" />
         <activity
+            android:name=".AsmToCActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false" />
+        <activity
             android:name=".LevelActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false" />

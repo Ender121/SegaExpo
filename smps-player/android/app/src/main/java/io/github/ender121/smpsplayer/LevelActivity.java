@@ -44,6 +44,7 @@ public class LevelActivity extends Activity {
     final LinearLayout[] rows = new LinearLayout[NSLOT];
     int pendingSlot = -1;
 
+    final LevelEditors editors = new LevelEditors(this);
     LevelView view;
     LinearLayout strip;
     HorizontalScrollView stripScroll;
@@ -95,6 +96,10 @@ public class LevelActivity extends Activity {
         tools.addView(tb("Gotero", LevelView.PICK), lp());
         tools.addView(btn("Ajustar", new View.OnClickListener() { public void onClick(View v) { view.fit(); } }), lp());
         root.addView(tools);
+        LinearLayout tools2 = new LinearLayout(this);
+        tools2.addView(btn("Editar chunk", new View.OnClickListener() { public void onClick(View v) { editChunk(); } }), lp());
+        tools2.addView(btn("Duplicar chunk", new View.OnClickListener() { public void onClick(View v) { dupChunk(); } }), lp());
+        root.addView(tools2);
 
         view = new LevelView(this);
         view.lv = lv; view.rn = rn;
@@ -339,6 +344,35 @@ public class LevelActivity extends Activity {
             select(d[i] & 0x7F);
         }
         updateStatus();
+    }
+
+    void toast(String m) { Toast.makeText(this, m, Toast.LENGTH_SHORT).show(); }
+
+    /** Los editores avisan aquí cuando cambian los datos de una ranura. */
+    void edited(int slot) {
+        dirty[slot] = true;
+        view.invalidateAll();
+        rebuildStrip();
+        updateStatus();
+    }
+
+    void editChunk() {
+        int c = view.chunkOf(selValue);
+        if (c < 0) { toast("El chunk vacío no se edita"); return; }
+        editors.chunkEditor(c, null);
+    }
+
+    void dupChunk() {
+        int n = lv.chunkWords();
+        int c = view.chunkOf(selValue);
+        if (c < 0 || c >= lv.numChunks()) { toast("Elegí un chunk"); return; }
+        if (lv.numChunks() >= 0x7F + (lv.game == LevelData.Game.S1 ? 0 : 1)) { toast("Ya hay el máximo de chunks (127)"); return; }
+        int[] nc = java.util.Arrays.copyOf(lv.chunks, lv.chunks.length + n);
+        System.arraycopy(lv.chunks, c * n, nc, lv.chunks.length, n);
+        lv.chunks = nc;
+        edited(CHUNKS);
+        select(lv.numChunks() - 1 + (lv.game == LevelData.Game.S1 ? 1 : 0));
+        toast("Chunk duplicado: " + (lv.numChunks() - 1));
     }
 
     void updateStatus() {

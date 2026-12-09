@@ -69,7 +69,7 @@ final class LevelRenderer {
         for (int by = 0; by < side; by++)
             for (int bx = 0; bx < side; bx++) {
                 int w = lv.chunks[chunk * side * side + by * side + bx];
-                drawBlock(w & 0x3FF, out, px, bx * 16, by * 16, (w & 0x400) != 0, (w & 0x800) != 0);
+                drawBlock(w & 0x3FF, out, px, bx * 16, by * 16, (w & lv.chunkFlipXMask()) != 0, (w & lv.chunkFlipYMask()) != 0);
             }
         return out;
     }

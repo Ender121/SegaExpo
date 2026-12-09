@@ -177,16 +177,17 @@ final class LevelEditors {
         LinearLayout o1 = new LinearLayout(A);
         final CheckBox fx = new CheckBox(A), fy = new CheckBox(A);
         fx.setText("Flip X"); fy.setText("Flip Y");
-        fx.setChecked((word & 0x400) != 0); fy.setChecked((word & 0x800) != 0);
+        fx.setChecked((word & lv.chunkFlipXMask()) != 0); fy.setChecked((word & lv.chunkFlipYMask()) != 0);
         o1.addView(fx); o1.addView(fy);
         box.addView(o1);
         String[] sol = {"nada", "arriba", "lados/abajo", "todo"};
+        final boolean s1 = lv.game == LevelData.Game.S1;
         LinearLayout o2 = new LinearLayout(A);
-        final Spinner top = spinner(sol, (word >> 12) & 3), lrb = spinner(sol, (word >> 14) & 3);
+        final Spinner top = spinner(sol, s1 ? (word >> 13) & 3 : (word >> 12) & 3), lrb = spinner(sol, (word >> 14) & 3);
         o2.addView(top, new LinearLayout.LayoutParams(0, -2, 1f));
-        o2.addView(lrb, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (!s1) o2.addView(lrb, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView tv = new TextView(A);
-        tv.setText("Solidez (plano 1 · plano 2)");
+        tv.setText(s1 ? "Solidez" : "Solidez (plano 1 · plano 2)");
         box.addView(tv); box.addView(o2);
         final PickGrid g = new PickGrid(A);
         g.set(blockSheet(16), 16, 16, lv.numBlocks());
@@ -201,8 +202,9 @@ final class LevelEditors {
         box.addView(g);
         new AlertDialog.Builder(A).setTitle("Bloque").setView(scroll(box))
             .setPositiveButton("Aceptar", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
-                int r = (st[0] & 0x3FF) | (fx.isChecked() ? 0x400 : 0) | (fy.isChecked() ? 0x800 : 0)
-                    | (top.getSelectedItemPosition() << 12) | (lrb.getSelectedItemPosition() << 14);
+                int r = (st[0] & 0x3FF) | (fx.isChecked() ? lv.chunkFlipXMask() : 0) | (fy.isChecked() ? lv.chunkFlipYMask() : 0);
+                if (s1) r |= top.getSelectedItemPosition() << 13;
+                else r |= (top.getSelectedItemPosition() << 12) | (lrb.getSelectedItemPosition() << 14);
                 cb.word(r);
             } }).setNegativeButton("Cancelar", null).show();
     }

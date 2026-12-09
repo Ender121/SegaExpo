@@ -208,4 +208,4 @@ S2 baldosas Nemesis, bloques/chunks/layout Kosinski; S3K baldosas KosinskiM, blo
 - **Guardar**: cada ranura tiene su botón y se vuelve a comprimir con el formato elegido.
 
 Verificado en servidor con ida y vuelta byte a byte de los archivos reales del disassembly (layout, objetos, anillos, compresiones);
-en el teléfono aún no está probado. El significado exacto de los bits de chunk/bloque en S1 y los flags de objeto de S2 se dedujeron de los datos.
+en el teléfono aún no está probado. Los formatos de chunk, bloque, objeto y layout se contrastaron con el código fuente de SonLVL.

@@ -8,7 +8,7 @@ import java.util.List;
  * Datos de un nivel de Sonic 1 / 2 / 3&K ya descomprimidos y listos para editar (sin dependencias de Android).
  * Formatos tomados de s1disasm, s2disasm y skdisasm:
  *  - bloques 16×16: 4 palabras (arriba-izq, arriba-der, abajo-izq, abajo-der) de baldosa: prioridad 0x8000, paleta 0x6000, flip Y 0x1000, flip X 0x800, baldosa 0x7FF
- *  - chunks: S1 256×256 (16×16 palabras), S2/S3K 128×128 (8×8 palabras); palabra: bloque 0x3FF, flip X 0x400, flip Y 0x800, sólido 0xF000
+ *  - chunks: S1 256×256 (16×16 palabras), S2/S3K 128×128 (8×8 palabras); palabra S2/S3K: bloque 0x3FF, flip X 0x400, flip Y 0x800, sólido 0xF000; S1: bloque 0x3FF, flip X 0x800, flip Y 0x1000, sólido 0x6000 (confirmado con el código de SonLVL)
  *  - layout: bytes con el número de chunk
  *  - objetos: 6 bytes (x, y+flips, id+bit de respawn, subtipo); anillos: 4 bytes
  */
@@ -39,6 +39,10 @@ final class LevelData {
     int chunkWords() { int s = chunkSide(); return s * s; }
     int numBlocks() { return blocks.length / 4; }
     int numChunks() { return chunks.length / chunkWords(); }
+
+    /** Máscaras de flip de la palabra de bloque dentro de un chunk (S1 usa otros bits que S2/S3K). */
+    int chunkFlipXMask() { return game == Game.S1 ? 0x800 : 0x400; }
+    int chunkFlipYMask() { return game == Game.S1 ? 0x1000 : 0x800; }
 
     // ---------- palabras de 16 bits (big-endian) ----------
     static int[] words(byte[] b) {

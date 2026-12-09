@@ -12,7 +12,10 @@ import android.view.View;
 
 /** Muestra y edita el layout (FG o BG) de un nivel: zoom con pellizco, arrastre y pintado de chunks. */
 final class LevelView extends View {
-    static final int PAN = 0, PAINT = 1, PICK = 2;
+    static final int PAN = 0, PAINT = 1, PICK = 2, ENT_SEL = 3, ENT_OBJ = 4, ENT_RING = 5;
+    interface EntListener { void down(float lx, float ly); void drag(float lx, float ly); void up(); }
+    EntListener ent;
+    int selKind, selIdx = -1;          // 0 nada, 1 objeto, 2 anillo
     interface Listener { void cell(int cx, int cy, int tool); }
 
     LevelData lv;
@@ -89,10 +92,33 @@ final class LevelView extends View {
             for (int y = y0; y <= y1 + 1; y++) cv.drawLine(ox + x0 * cs, oy + y * cs, ox + (x1 + 1) * cs, oy + y * cs, line);
         }
         drawOverlay(cv);
+        drawEntities(cv);
     }
 
-    /** Gancho para dibujar encima (entidades). */
     void drawOverlay(Canvas cv) {}
+
+    private void drawEntities(Canvas cv) {
+        if (lv == null) return;
+        Paint q = new Paint();
+        q.setTextSize(Math.max(10, 9 * scale * 2));
+        for (int i = 0; i < lv.rings.size(); i++) {
+            LevelData.Ring r = lv.rings.get(i);
+            float x = ox + r.x * scale, y = oy + r.y * scale;
+            q.setStyle(Paint.Style.FILL); q.setColor(0xCCFFD000);
+            cv.drawCircle(x, y, Math.max(3, 6 * scale), q);
+            if (selKind == 2 && selIdx == i) { q.setStyle(Paint.Style.STROKE); q.setStrokeWidth(3); q.setColor(0xFFFFFFFF); cv.drawCircle(x, y, Math.max(5, 9 * scale), q); }
+        }
+        for (int i = 0; i < lv.objs.size(); i++) {
+            LevelData.Obj o = lv.objs.get(i);
+            float x = ox + o.x * scale, y = oy + o.y * scale, h = Math.max(4, 8 * scale);
+            q.setStyle(Paint.Style.FILL); q.setColor(0xAAFF5A00);
+            cv.drawRect(x - h, y - h, x + h, y + h, q);
+            q.setStyle(Paint.Style.STROKE); q.setStrokeWidth(selKind == 1 && selIdx == i ? 4 : 1.5f);
+            q.setColor(selKind == 1 && selIdx == i ? 0xFFFFFFFF : 0xFF000000);
+            cv.drawRect(x - h, y - h, x + h, y + h, q);
+            if (scale > 0.35f) { q.setStyle(Paint.Style.FILL); q.setColor(0xFFFFFFFF); cv.drawText(Integer.toHexString(o.id).toUpperCase(), x - h + 2, y + 4, q); }
+        }
+    }
 
     float toLevelX(float sx) { return (sx - ox) / scale; }
     float toLevelY(float sy) { return (sy - oy) / scale; }
@@ -100,6 +126,14 @@ final class LevelView extends View {
     @Override public boolean onTouchEvent(MotionEvent e) {
         sg.onTouchEvent(e);
         if (sg.isInProgress() || e.getPointerCount() > 1) { scaling = true; return true; }
+        if (tool >= ENT_SEL && ent != null) {
+            int a = e.getActionMasked();
+            if (scaling) { if (a == MotionEvent.ACTION_UP) scaling = false; return true; }
+            if (a == MotionEvent.ACTION_DOWN) ent.down(toLevelX(e.getX()), toLevelY(e.getY()));
+            else if (a == MotionEvent.ACTION_MOVE) ent.drag(toLevelX(e.getX()), toLevelY(e.getY()));
+            else if (a == MotionEvent.ACTION_UP) ent.up();
+            return true;
+        }
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 lx = e.getX(); ly = e.getY(); moved = false; scaling = false; lastCx = lastCy = -1;

@@ -195,3 +195,17 @@ desplazarse, zoom y *Colores: paleta N* para ver los colores de cada línea de p
 celdas modificadas se escriben en sus baldosas deshaciendo el flip; las copias de una misma baldosa se
 actualizan juntas (si dos copias se editaron distinto, gana la última y se avisa). Luego *Guardar* escribe
 el archivo de gráficos. El editor de píxeles usa ahora un bitmap en caché, así que también va más fluido.
+
+## Editor de levels (S1 / S2 / S3K)
+
+Botón **Editor de levels** en la pantalla principal. Se elige el juego arriba y se abren los archivos del disassembly
+(cada ranura tiene su formato por defecto —se puede cambiar—: S1 baldosas Nemesis, bloques Enigma, chunks Kosinski;
+S2 baldosas Nemesis, bloques/chunks/layout Kosinski; S3K baldosas KosinskiM, bloques/chunks Kosinski, layout crudo).
+
+- **Layout**: Mover (arrastrar, pellizcar para zoom), Pintar (arrastrando), Gotero; botón Plano FG/BG. La tira inferior elige el chunk.
+- **Chunks / bloques / baldosas**: *Editar chunk* → tocar un bloque (índice, flips, solidez; desde ahí se edita el bloque y sus baldosas con paleta, flips y editor de píxeles). *Duplicar chunk*.
+- **Entidades**: *Entidad* (seleccionar y arrastrar), *+Objeto*, *+Anillo*, *Editar* (id/subtipo hex, flips, respawn) y *Borrar*.
+- **Guardar**: cada ranura tiene su botón y se vuelve a comprimir con el formato elegido.
+
+Verificado en servidor con ida y vuelta byte a byte de los archivos reales del disassembly (layout, objetos, anillos, compresiones);
+en el teléfono aún no está probado. El significado exacto de los bits de chunk/bloque en S1 y los flags de objeto de S2 se dedujeron de los datos.

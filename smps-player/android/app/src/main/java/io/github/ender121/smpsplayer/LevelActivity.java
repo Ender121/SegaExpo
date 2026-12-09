@@ -100,9 +100,21 @@ public class LevelActivity extends Activity {
         tools2.addView(btn("Editar chunk", new View.OnClickListener() { public void onClick(View v) { editChunk(); } }), lp());
         tools2.addView(btn("Duplicar chunk", new View.OnClickListener() { public void onClick(View v) { dupChunk(); } }), lp());
         root.addView(tools2);
+        LinearLayout tools3 = new LinearLayout(this);
+        tools3.addView(tb("Entidad", LevelView.ENT_SEL), lp());
+        tools3.addView(tb("+Objeto", LevelView.ENT_OBJ), lp());
+        tools3.addView(tb("+Anillo", LevelView.ENT_RING), lp());
+        tools3.addView(btn("Editar", new View.OnClickListener() { public void onClick(View v) { editEntity(); } }), lp());
+        tools3.addView(btn("Borrar", new View.OnClickListener() { public void onClick(View v) { deleteEntity(); } }), lp());
+        root.addView(tools3);
 
         view = new LevelView(this);
         view.lv = lv; view.rn = rn;
+        view.ent = new LevelView.EntListener() {
+            public void down(float x, float y) { entDown(x, y); }
+            public void drag(float x, float y) { entDrag(x, y); }
+            public void up() {}
+        };
         view.listener = new LevelView.Listener() { public void cell(int cx, int cy, int tool) { onCell(cx, cy, tool); } };
         root.addView(view, new LinearLayout.LayoutParams(-1, 0, 1f));
 
@@ -375,8 +387,98 @@ public class LevelActivity extends Activity {
         toast("Chunk duplicado: " + (lv.numChunks() - 1));
     }
 
+    // ---------- entidades ----------
+    int newId = 1, newSub = 0;
+
+    void entDown(float x, float y) {
+        int tool = view.tool;
+        float rad = 14 + 6 / Math.max(0.2f, view.scale);
+        int bk = 0, bi = -1; float bd = rad * rad;
+        for (int i = 0; i < lv.objs.size(); i++) {
+            LevelData.Obj o = lv.objs.get(i);
+            float d = (o.x - x) * (o.x - x) + (o.y - y) * (o.y - y);
+            if (d < bd) { bd = d; bk = 1; bi = i; }
+        }
+        for (int i = 0; i < lv.rings.size(); i++) {
+            LevelData.Ring r = lv.rings.get(i);
+            float d = (r.x - x) * (r.x - x) + (r.y - y) * (r.y - y);
+            if (d < bd) { bd = d; bk = 2; bi = i; }
+        }
+        if (bk == 0 && tool == LevelView.ENT_OBJ) {
+            LevelData.Obj o = new LevelData.Obj();
+            o.x = Math.max(0, (int) x); o.y = Math.max(0, (int) y); o.id = newId; o.sub = newSub;
+            lv.objs.add(o); bk = 1; bi = lv.objs.size() - 1; dirty[OBJS] = true;
+        } else if (bk == 0 && tool == LevelView.ENT_RING) {
+            LevelData.Ring r = new LevelData.Ring();
+            r.x = Math.max(0, (int) x); r.y = Math.max(0, (int) y);
+            lv.rings.add(r); bk = 2; bi = lv.rings.size() - 1; dirty[RINGS] = true;
+        }
+        view.selKind = bk; view.selIdx = bi;
+        view.invalidate();
+        updateStatus();
+    }
+
+    void entDrag(float x, float y) {
+        int px = Math.max(0, (int) x), py = Math.max(0, (int) y);
+        if (view.selKind == 1 && view.selIdx >= 0) { LevelData.Obj o = lv.objs.get(view.selIdx); o.x = px; o.y = py; dirty[OBJS] = true; }
+        else if (view.selKind == 2 && view.selIdx >= 0) { LevelData.Ring r = lv.rings.get(view.selIdx); r.x = px; r.y = py; dirty[RINGS] = true; }
+        else return;
+        view.invalidate();
+    }
+
+    void deleteEntity() {
+        if (view.selKind == 1 && view.selIdx >= 0) { lv.objs.remove(view.selIdx); dirty[OBJS] = true; }
+        else if (view.selKind == 2 && view.selIdx >= 0) { lv.rings.remove(view.selIdx); dirty[RINGS] = true; }
+        else { toast("Elegí una entidad"); return; }
+        view.selKind = 0; view.selIdx = -1;
+        view.invalidate();
+        updateStatus();
+    }
+
+    void editEntity() {
+        if (view.selKind == 0 || view.selIdx < 0) { toast("Elegí una entidad"); return; }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(24, 8, 24, 8);
+        final boolean isObj = view.selKind == 1;
+        final LevelData.Obj o = isObj ? lv.objs.get(view.selIdx) : null;
+        final LevelData.Ring r = isObj ? null : lv.rings.get(view.selIdx);
+        final android.widget.EditText ex = field(box, "X (decimal)", String.valueOf(isObj ? o.x : r.x));
+        final android.widget.EditText ey = field(box, "Y (decimal)", String.valueOf(isObj ? o.y : r.y));
+        final android.widget.EditText ei = isObj ? field(box, "ID (hex)", Integer.toHexString(o.id)) : null;
+        final android.widget.EditText es = isObj ? field(box, "Subtipo (hex)", Integer.toHexString(o.sub)) : null;
+        final android.widget.CheckBox cx = new android.widget.CheckBox(this), cy = new android.widget.CheckBox(this), cr = new android.widget.CheckBox(this);
+        if (isObj) {
+            cx.setText("Flip X"); cy.setText("Flip Y"); cr.setText("Recordar (respawn)");
+            cx.setChecked(o.xflip); cy.setChecked(o.yflip); cr.setChecked(o.respawn);
+            box.addView(cx); box.addView(cy); box.addView(cr);
+        }
+        new AlertDialog.Builder(this).setTitle(isObj ? "Objeto" : "Anillo").setView(box)
+            .setPositiveButton("Aceptar", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
+                try {
+                    int x = Integer.parseInt(ex.getText().toString().trim()), y = Integer.parseInt(ey.getText().toString().trim());
+                    if (isObj) {
+                        o.x = x & 0xFFFF; o.y = y & 0xFFF;
+                        o.id = Integer.parseInt(ei.getText().toString().trim(), 16) & 0xFF;
+                        o.sub = Integer.parseInt(es.getText().toString().trim(), 16) & 0xFF;
+                        o.xflip = cx.isChecked(); o.yflip = cy.isChecked(); o.respawn = cr.isChecked();
+                        newId = o.id; newSub = o.sub; dirty[OBJS] = true;
+                    } else { r.x = x & 0xFFFF; r.y = y & 0xFFF; dirty[RINGS] = true; }
+                    view.invalidate();
+                } catch (NumberFormatException e) { toast("Valor no válido"); }
+            } }).setNegativeButton("Cancelar", null).show();
+    }
+
+    private android.widget.EditText field(LinearLayout box, String label, String val) {
+        TextView t = new TextView(this); t.setText(label); box.addView(t);
+        android.widget.EditText e = new android.widget.EditText(this);
+        e.setSingleLine(true); e.setText(val);
+        box.addView(e);
+        return e;
+    }
+
     void updateStatus() {
-        String[] tn = {"mover", "pintar", "gotero"};
-        status.setText(lv.numBlocks() + " bloques · " + lv.numChunks() + " chunks · " + rn.numTiles() + " baldosas · chunk activo " + selValue + " · modo " + tn[view.tool]);
+        String[] tn = {"mover", "pintar", "gotero", "entidad", "añadir objeto", "añadir anillo"};
+        status.setText(lv.numBlocks() + " bloques · " + lv.numChunks() + " chunks · " + rn.numTiles() + " baldosas · chunk activo " + selValue + " · " + lv.objs.size() + " obj · " + lv.rings.size() + " anillos · modo " + tn[view.tool]);
     }
 }

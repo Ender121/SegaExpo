@@ -132,7 +132,7 @@ final class LevelView extends View {
     @Override public boolean onTouchEvent(MotionEvent e) {
         sg.onTouchEvent(e);
         if (sg.isInProgress() || e.getPointerCount() > 1) { scaling = true; return true; }
-        if (tool >= ENT_SEL && ent != null) {
+        if (tool >= ENT_SEL && tool <= ENT_RING && ent != null) {
             int a = e.getActionMasked();
             if (scaling) { if (a == MotionEvent.ACTION_UP) scaling = false; return true; }
             if (a == MotionEvent.ACTION_DOWN) ent.down(toLevelX(e.getX()), toLevelY(e.getY()));
@@ -143,7 +143,7 @@ final class LevelView extends View {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 lx = e.getX(); ly = e.getY(); moved = false; scaling = false; lastCx = lastCy = -1;
-                if (tool != PAN && tool < ENT_SEL || tool == LOOP || tool == ERASE) hit(e.getX(), e.getY());
+                if (tool == PAINT || tool == PICK || tool == LOOP || tool == ERASE) hit(e.getX(), e.getY());
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (scaling) { lx = e.getX(); ly = e.getY(); return true; }

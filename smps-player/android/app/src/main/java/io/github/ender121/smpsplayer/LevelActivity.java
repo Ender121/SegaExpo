@@ -114,6 +114,7 @@ public class LevelActivity extends Activity {
         tools2.addView(btn("Duplicar", new View.OnClickListener() { public void onClick(View v) { dupChunk(); } }), lp());
         tools2.addView(btn("Borrar chunk", new View.OnClickListener() { public void onClick(View v) { delChunk(); } }), lp());
         tools2.addView(tb("Loop", LevelView.LOOP), lp());
+        tools.addView(tb("Goma", LevelView.ERASE), lp());
         root.addView(tools2);
         LinearLayout tools3 = new LinearLayout(this);
         tools3.addView(tb("Entidad", LevelView.ENT_SEL), lp());
@@ -466,6 +467,8 @@ public class LevelActivity extends Activity {
         if (tool == LevelView.LOOP) {
             if (lv.game != LevelData.Game.S1) { toast("El flag de loop solo existe en Sonic 1"); return; }
             d[i] = (byte) (d[i] ^ 0x80); dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate();
+        } else if (tool == LevelView.ERASE) {
+            if (d[i] != 0) { d[i] = 0; dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate(); }
         } else if (tool == LevelView.PAINT) {
             int nv = lv.game == LevelData.Game.S1 ? (selValue & 0x7F) | (d[i] & 0x80) : selValue & 0xFF;
             if ((d[i] & 255) != nv) { d[i] = (byte) nv; dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate(); }
@@ -627,7 +630,7 @@ public class LevelActivity extends Activity {
     }
 
     void updateStatus() {
-        String[] tn = {"mover", "pintar", "gotero", "entidad", "añadir objeto", "añadir anillo", "loop"};
+        String[] tn = {"mover", "pintar", "gotero", "entidad", "añadir objeto", "añadir anillo", "loop", "goma"};
         status.setText(lv.numBlocks() + " bloques · " + lv.numChunks() + " chunks · " + rn.numTiles() + " baldosas · chunk activo " + selValue + " · " + lv.objs.size() + " obj · " + lv.rings.size() + " anillos · modo " + tn[view.tool]);
     }
 }

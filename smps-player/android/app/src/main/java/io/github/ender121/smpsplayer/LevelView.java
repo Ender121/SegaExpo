@@ -12,7 +12,7 @@ import android.view.View;
 
 /** Muestra y edita el layout (FG o BG) de un nivel: zoom con pellizco, arrastre y pintado de chunks. */
 final class LevelView extends View {
-    static final int PAN = 0, PAINT = 1, PICK = 2, ENT_SEL = 3, ENT_OBJ = 4, ENT_RING = 5, LOOP = 6;
+    static final int PAN = 0, PAINT = 1, PICK = 2, ENT_SEL = 3, ENT_OBJ = 4, ENT_RING = 5, LOOP = 6, ERASE = 7;
     interface EntListener { void down(float lx, float ly); void drag(float lx, float ly); void up(); }
     EntListener ent;
     int selKind, selIdx = -1;          // 0 nada, 1 objeto, 2 anillo
@@ -143,12 +143,12 @@ final class LevelView extends View {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 lx = e.getX(); ly = e.getY(); moved = false; scaling = false; lastCx = lastCy = -1;
-                if (tool != PAN && tool < ENT_SEL || tool == LOOP) hit(e.getX(), e.getY());
+                if (tool != PAN && tool < ENT_SEL || tool == LOOP || tool == ERASE) hit(e.getX(), e.getY());
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (scaling) { lx = e.getX(); ly = e.getY(); return true; }
                 if (tool == PAN) { ox += e.getX() - lx; oy += e.getY() - ly; lx = e.getX(); ly = e.getY(); invalidate(); }
-                else if (tool == PAINT || tool == LOOP) hit(e.getX(), e.getY());
+                else if (tool == PAINT || tool == LOOP || tool == ERASE) hit(e.getX(), e.getY());
                 return true;
             case MotionEvent.ACTION_UP:
                 if (scaling) { scaling = false; return true; }

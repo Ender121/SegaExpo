@@ -202,7 +202,7 @@ Botón **Editor de levels** en la pantalla principal. Se elige el juego arriba y
 (cada ranura tiene su formato por defecto —se puede cambiar—: S1 baldosas Nemesis, bloques Enigma, chunks Kosinski;
 S2 baldosas Nemesis, bloques/chunks/layout Kosinski; S3K baldosas KosinskiM, bloques/chunks Kosinski, layout crudo).
 
-- **Layout**: Mover (arrastrar, pellizcar para zoom), Pintar (arrastrando), Gotero; botón Plano FG/BG. La tira inferior elige el chunk.
+- **Layout**: Mover (arrastrar, pellizcar para zoom), Pintar (arrastrando), Gotero, Goma (vacía celdas del layout); botón Plano FG/BG. La tira inferior elige el chunk.
 - **Chunks / bloques / baldosas**: *Editar chunk* → tocar un bloque (índice, flips, solidez; desde ahí se edita el bloque y sus baldosas con paleta, flips y editor de píxeles). *Duplicar chunk*.
 - **Primario + secundario**: en baldosas, bloques y chunks, el botón **+** de la fila añade otro archivo (por ejemplo el secundario de la zona) y pide la posición donde se coloca (por defecto, a continuación). Los índices de bloques, chunks y layout cuentan todos los archivos juntos. *Guardar* escribe cada archivo por separado.
 - **Borrar chunk** (renumera el layout: las celdas que lo usaban quedan vacías) y **Loop** (S1: marca/desmarca el flag de loop del layout, se ve como un cuadro amarillo).

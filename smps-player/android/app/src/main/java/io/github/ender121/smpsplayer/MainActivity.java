@@ -191,7 +191,9 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(lvl);
-        setContentView(root);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(root);
+        setContentView(sv);
     }
 
     private void say(String s) { status.setText(s); }

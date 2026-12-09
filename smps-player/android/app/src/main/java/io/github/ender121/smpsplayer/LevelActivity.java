@@ -29,7 +29,7 @@ public class LevelActivity extends Activity {
     // ranuras de archivo
     static final int TILES = 0, BLOCKS = 1, CHUNKS = 2, LAYFG = 3, LAYBG = 4, OBJS = 5, RINGS = 6, PAL = 7, NSLOT = 8;
     static final String[] SLOT = {"Baldosas", "Bloques 16×16", "Chunks", "Layout", "Layout BG", "Objetos", "Anillos", "Paleta"};
-    static final int REQ_OPEN = 100, REQ_SAVE = 200;
+    static final int REQ_OPEN = 100, REQ_SAVE = 200, REQ_ADD = 300;
     static final String[] GAMES = {"Sonic 1", "Sonic 2", "Sonic 3 & Knuckles"};
 
     LevelData lv = new LevelData(LevelData.Game.S2);
@@ -43,6 +43,19 @@ public class LevelActivity extends Activity {
     final Spinner[] fmtSp = new Spinner[NSLOT];
     final LinearLayout[] rows = new LinearLayout[NSLOT];
     int pendingSlot = -1;
+
+    /** Un archivo de baldosas / bloques / chunks; varios se juntan (primario + secundario) en posiciones distintas. */
+    static final class Seg { Uri uri; String name; int off, len; }
+    final java.util.ArrayList<java.util.ArrayList<Seg>> segs = new java.util.ArrayList<java.util.ArrayList<Seg>>();
+    int pendingSeg = 0;
+    { for (int i = 0; i < 3; i++) segs.add(new java.util.ArrayList<Seg>()); }
+
+    static boolean isSeg(int s) { return s == TILES || s == BLOCKS || s == CHUNKS; }
+    static final String[] UNIT = {"baldosas", "bloques", "chunks"};
+
+    int unitBytes(int s) { return s == TILES ? 32 : s == BLOCKS ? 8 : lv.chunkWords() * 2; }
+    byte[] whole(int s) { return s == TILES ? rn.tiles : s == BLOCKS ? LevelData.bytes(lv.blocks) : LevelData.bytes(lv.chunks); }
+    void putWhole(int s, byte[] w) { if (s == TILES) rn.tiles = w; else if (s == BLOCKS) lv.setBlocks(w); else lv.setChunks(w); }
 
     final LevelEditors editors = new LevelEditors(this);
     LevelView view;
@@ -98,7 +111,9 @@ public class LevelActivity extends Activity {
         root.addView(tools);
         LinearLayout tools2 = new LinearLayout(this);
         tools2.addView(btn("Editar chunk", new View.OnClickListener() { public void onClick(View v) { editChunk(); } }), lp());
-        tools2.addView(btn("Duplicar chunk", new View.OnClickListener() { public void onClick(View v) { dupChunk(); } }), lp());
+        tools2.addView(btn("Duplicar", new View.OnClickListener() { public void onClick(View v) { dupChunk(); } }), lp());
+        tools2.addView(btn("Borrar chunk", new View.OnClickListener() { public void onClick(View v) { delChunk(); } }), lp());
+        tools2.addView(tb("Loop", LevelView.LOOP), lp());
         root.addView(tools2);
         LinearLayout tools3 = new LinearLayout(this);
         tools3.addView(tb("Entidad", LevelView.ENT_SEL), lp());
@@ -157,6 +172,7 @@ public class LevelActivity extends Activity {
         rn = new LevelRenderer(lv);
         view.lv = lv; view.rn = rn; view.bgPlane = false;
         planeBtn.setText("Plano: FG");
+        for (int i = 0; i < 3; i++) segs.get(i).clear();
         for (int s = 0; s < NSLOT; s++) { uris[s] = null; names[s] = null; loaded[s] = false; dirty[s] = false; }
         int[] def = defaults(g);
         for (int s = 0; s < NSLOT; s++) {
@@ -187,6 +203,7 @@ public class LevelActivity extends Activity {
         fmtSp[s] = new Spinner(this);
         fmtSp[s].setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, GfxCodec.NAMES));
         r.addView(fmtSp[s], new LinearLayout.LayoutParams(0, -2, 2f));
+        if (isSeg(s)) r.addView(btn("+", new View.OnClickListener() { public void onClick(View v) { pendingSlot = s; pickFile(REQ_ADD + s); } }), new LinearLayout.LayoutParams(0, -2, 0.8f));
         r.addView(btn("Guardar", new View.OnClickListener() { public void onClick(View v) { save(s); } }), new LinearLayout.LayoutParams(0, -2, 1.5f));
         rows[s] = r;
         return r;
@@ -223,8 +240,15 @@ public class LevelActivity extends Activity {
         try {
             if (req >= REQ_SAVE && req < REQ_SAVE + NSLOT) {
                 int s = req - REQ_SAVE;
-                writeTo(u, s);
-                uris[s] = u;
+                if (isSeg(s)) {
+                    segs.get(s).get(pendingSeg).uri = u;
+                    writeSeg(s, pendingSeg);
+                    saveFrom(s, pendingSeg + 1);
+                } else { writeTo(u, s); uris[s] = u; }
+            } else if (req >= REQ_ADD && req < REQ_ADD + NSLOT) {
+                int s = req - REQ_ADD;
+                try { getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION); } catch (Exception ignore) {}
+                askOffset(s, u, readAll(u), displayName(u));
             } else if (req >= REQ_OPEN && req < REQ_OPEN + NSLOT) {
                 int s = req - REQ_OPEN;
                 try { getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION); } catch (Exception ignore) {}
@@ -245,10 +269,8 @@ public class LevelActivity extends Activity {
             Toast.makeText(this, name + ": no es " + GfxCodec.NAMES[want] + ", se abrió como crudo", Toast.LENGTH_LONG).show();
             fmtSp[s].setSelection(GfxCodec.RAW);
         }
+        if (isSeg(s)) { placeSeg(s, u, name, d, 0, true); return; }
         switch (s) {
-            case TILES: rn.tiles = d; break;
-            case BLOCKS: lv.setBlocks(d); break;
-            case CHUNKS: lv.setChunks(d); break;
             case LAYFG:
                 if (lv.game == LevelData.Game.S1) {
                     int[] wh = new int[2]; byte[][] pl = new byte[1][];
@@ -271,6 +293,53 @@ public class LevelActivity extends Activity {
         openBtn[s].setText(SLOT[s] + ": " + name);
         onDataChanged(s);
         Toast.makeText(this, name + " cargado", Toast.LENGTH_SHORT).show();
+    }
+
+    /** Descomprime un archivo de ranura segmentada con el formato elegido (si no coincide, lo abre crudo). */
+    byte[] decodeSeg(int s, byte[] f, String name) {
+        int want = fmtSp[s].getSelectedItemPosition();
+        GfxCodec.R r = GfxCodec.open(f, name, want);
+        if (want != GfxCodec.RAW && r.fmt == GfxCodec.RAW) {
+            Toast.makeText(this, name + ": no es " + GfxCodec.NAMES[want] + ", se abrió como crudo", Toast.LENGTH_LONG).show();
+            fmtSp[s].setSelection(GfxCodec.RAW);
+        }
+        return r.data;
+    }
+
+    void askOffset(final int s, final Uri u, byte[] f, final String name) {
+        final byte[] d = decodeSeg(s, f, name);
+        final android.widget.EditText e = new android.widget.EditText(this);
+        e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        e.setText(String.valueOf(whole(s).length / unitBytes(s)));
+        new AlertDialog.Builder(this).setTitle(name)
+            .setMessage("Posición (en " + UNIT[s] + ", empezando en 0) donde se coloca este archivo. Por defecto va a continuación de lo ya cargado.")
+            .setView(e)
+            .setPositiveButton("Colocar", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface x, int w) {
+                try { placeSeg(s, u, name, d, Integer.parseInt(e.getText().toString().trim()), false); }
+                catch (Exception ex) { Toast.makeText(LevelActivity.this, "Error: " + ex.getMessage(), Toast.LENGTH_LONG).show(); }
+            } }).setNegativeButton("Cancelar", null).show();
+    }
+
+    void placeSeg(int s, Uri u, String name, byte[] d, int off, boolean replace) throws Exception {
+        int ub = unitBytes(s);
+        int n = (d.length + ub - 1) / ub;
+        if (n == 0) throw new Exception("el archivo está vacío");
+        if (off < 0 || off > 100000) throw new Exception("posición no válida");
+        if (d.length != n * ub) d = java.util.Arrays.copyOf(d, n * ub);
+        byte[] w = replace ? new byte[0] : whole(s);
+        if (w.length < (off + n) * ub) w = java.util.Arrays.copyOf(w, (off + n) * ub);
+        System.arraycopy(d, 0, w, off * ub, n * ub);
+        putWhole(s, w);
+        java.util.ArrayList<Seg> l = segs.get(s);
+        if (replace) l.clear();
+        Seg g = new Seg(); g.uri = u; g.name = name; g.off = off; g.len = n;
+        l.add(g);
+        loaded[s] = true; dirty[s] = false;
+        StringBuilder sb = new StringBuilder(SLOT[s] + ": ");
+        for (int i = 0; i < l.size(); i++) sb.append(i > 0 ? " + " : "").append(l.get(i).name);
+        openBtn[s].setText(sb.toString());
+        onDataChanged(s);
+        Toast.makeText(this, name + " cargado en " + UNIT[s] + " " + off + "–" + (off + n - 1), Toast.LENGTH_SHORT).show();
     }
 
     void onDataChanged(int s) {
@@ -300,6 +369,7 @@ public class LevelActivity extends Activity {
     void save(int s) {
         if (s == PAL) { Toast.makeText(this, "La paleta es solo de lectura", Toast.LENGTH_SHORT).show(); return; }
         if (!loaded[s]) { Toast.makeText(this, "Primero abrí " + SLOT[s], Toast.LENGTH_SHORT).show(); return; }
+        if (isSeg(s)) { saveFrom(s, 0); return; }
         try {
             if (uris[s] != null) { writeTo(uris[s], s); return; }
         } catch (Exception e) { /* sin permiso de escritura: se pide un destino */ }
@@ -308,6 +378,50 @@ public class LevelActivity extends Activity {
         i.setType("application/octet-stream");
         i.putExtra(Intent.EXTRA_TITLE, names[s] != null ? names[s] : SLOT[s].toLowerCase().replace(' ', '_') + GfxCodec.extFor(fmtSp[s].getSelectedItemPosition()));
         startActivityForResult(i, REQ_SAVE + s);
+    }
+
+    /** Guarda los archivos de la ranura desde el índice i; si uno no se puede escribir, pide destino y sigue después. */
+    void saveFrom(int s, int i) {
+        java.util.ArrayList<Seg> l = segs.get(s);
+        for (; i < l.size(); i++) {
+            Seg g = l.get(i);
+            try {
+                if (g.uri == null) throw new Exception("sin destino");
+                writeSeg(s, i);
+            } catch (Exception e) {
+                pendingSeg = i;
+                Intent it = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                it.addCategory(Intent.CATEGORY_OPENABLE);
+                it.setType("application/octet-stream");
+                it.putExtra(Intent.EXTRA_TITLE, g.name != null ? g.name : SLOT[s].toLowerCase().replace(' ', '_') + GfxCodec.extFor(fmtSp[s].getSelectedItemPosition()));
+                startActivityForResult(it, REQ_SAVE + s);
+                return;
+            }
+        }
+        dirty[s] = false;
+    }
+
+    boolean lastSeg(int s, int i) {
+        java.util.ArrayList<Seg> l = segs.get(s);
+        int best = 0;
+        for (int k = 0; k < l.size(); k++) if (l.get(k).off + l.get(k).len >= l.get(best).off + l.get(best).len) best = k;
+        return best == i;
+    }
+
+    void writeSeg(int s, int i) throws Exception {
+        Seg g = segs.get(s).get(i);
+        byte[] w = whole(s);
+        int ub = unitBytes(s), total = w.length / ub;
+        int end = lastSeg(s, i) ? total : Math.min(total, g.off + g.len);
+        int from = Math.min(g.off, end);
+        byte[] part = java.util.Arrays.copyOfRange(w, from * ub, end * ub);
+        byte[] out = GfxCodec.encode(fmtSp[s].getSelectedItemPosition(), part);
+        if (out == null) throw new Exception("no se pudo comprimir");
+        OutputStream os = getContentResolver().openOutputStream(g.uri, "wt");
+        if (os == null) throw new Exception("no se pudo escribir");
+        try { os.write(out); } finally { os.close(); }
+        g.len = end - g.off;
+        Toast.makeText(this, g.name + " guardado (" + out.length + " bytes)", Toast.LENGTH_LONG).show();
     }
 
     void writeTo(Uri u, int s) throws Exception {
@@ -349,11 +463,14 @@ public class LevelActivity extends Activity {
     void onCell(int cx, int cy, int tool) {
         byte[] d = view.data();
         int w = view.pw(), i = cy * w + cx;
-        if (tool == LevelView.PAINT) {
-            int nv = (selValue & 0x7F) | (d[i] & 0x80);
+        if (tool == LevelView.LOOP) {
+            if (lv.game != LevelData.Game.S1) { toast("El flag de loop solo existe en Sonic 1"); return; }
+            d[i] = (byte) (d[i] ^ 0x80); dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate();
+        } else if (tool == LevelView.PAINT) {
+            int nv = lv.game == LevelData.Game.S1 ? (selValue & 0x7F) | (d[i] & 0x80) : selValue & 0xFF;
             if ((d[i] & 255) != nv) { d[i] = (byte) nv; dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate(); }
         } else if (tool == LevelView.PICK) {
-            select(d[i] & 0x7F);
+            select(lv.game == LevelData.Game.S1 ? d[i] & 0x7F : d[i] & 0xFF);
         }
         updateStatus();
     }
@@ -374,11 +491,43 @@ public class LevelActivity extends Activity {
         editors.chunkEditor(c, null);
     }
 
+    void delChunk() {
+        final int c = view.chunkOf(selValue);
+        if (c < 0 || c >= lv.numChunks()) { toast("Elegí un chunk"); return; }
+        new AlertDialog.Builder(this).setTitle("Borrar chunk " + c)
+            .setMessage("Se quita el chunk y los siguientes se corren una posición. En el layout, las celdas que usaban este chunk pasan a vacías y las demás se renumeran.")
+            .setPositiveButton("Borrar", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) { doDelChunk(c); } })
+            .setNegativeButton("Cancelar", null).show();
+    }
+
+    void doDelChunk(int c) {
+        int n = lv.chunkWords();
+        int[] nc = new int[lv.chunks.length - n];
+        System.arraycopy(lv.chunks, 0, nc, 0, c * n);
+        System.arraycopy(lv.chunks, (c + 1) * n, nc, c * n, nc.length - c * n);
+        lv.chunks = nc;
+        for (Seg g : segs.get(CHUNKS)) { if (g.off > c) g.off--; else if (c < g.off + g.len) g.len--; }
+        boolean s1 = lv.game == LevelData.Game.S1;
+        for (byte[] pl : new byte[][] { lv.fg, lv.bg })
+            for (int i = 0; i < pl.length; i++) {
+                int b = pl[i] & 255, flag = s1 ? b & 0x80 : 0, v = s1 ? b & 0x7F : b;
+                int ci = s1 ? v - 1 : v;
+                if (ci == c) v = 0; else if (ci > c) v--;
+                pl[i] = (byte) (v | flag);
+            }
+        dirty[LAYFG] = dirty[LAYBG] = true;
+        int max = lv.numChunks() - 1 + (s1 ? 1 : 0);
+        selValue = Math.max(0, Math.min(selValue, max));
+        edited(CHUNKS);
+        toast("Chunk " + c + " borrado");
+    }
+
     void dupChunk() {
         int n = lv.chunkWords();
         int c = view.chunkOf(selValue);
         if (c < 0 || c >= lv.numChunks()) { toast("Elegí un chunk"); return; }
-        if (lv.numChunks() >= 0x7F + (lv.game == LevelData.Game.S1 ? 0 : 1)) { toast("Ya hay el máximo de chunks (127)"); return; }
+        int maxc = lv.game == LevelData.Game.S1 ? 0x7F : 0x100;
+        if (lv.numChunks() >= maxc) { toast("Ya hay el máximo de chunks (" + maxc + ")"); return; }
         int[] nc = java.util.Arrays.copyOf(lv.chunks, lv.chunks.length + n);
         System.arraycopy(lv.chunks, c * n, nc, lv.chunks.length, n);
         lv.chunks = nc;
@@ -478,7 +627,7 @@ public class LevelActivity extends Activity {
     }
 
     void updateStatus() {
-        String[] tn = {"mover", "pintar", "gotero", "entidad", "añadir objeto", "añadir anillo"};
+        String[] tn = {"mover", "pintar", "gotero", "entidad", "añadir objeto", "añadir anillo", "loop"};
         status.setText(lv.numBlocks() + " bloques · " + lv.numChunks() + " chunks · " + rn.numTiles() + " baldosas · chunk activo " + selValue + " · " + lv.objs.size() + " obj · " + lv.rings.size() + " anillos · modo " + tn[view.tool]);
     }
 }

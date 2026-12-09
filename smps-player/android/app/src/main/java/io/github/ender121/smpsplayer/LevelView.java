@@ -12,7 +12,7 @@ import android.view.View;
 
 /** Muestra y edita el layout (FG o BG) de un nivel: zoom con pellizco, arrastre y pintado de chunks. */
 final class LevelView extends View {
-    static final int PAN = 0, PAINT = 1, PICK = 2, ENT_SEL = 3, ENT_OBJ = 4, ENT_RING = 5;
+    static final int PAN = 0, PAINT = 1, PICK = 2, ENT_SEL = 3, ENT_OBJ = 4, ENT_RING = 5, LOOP = 6;
     interface EntListener { void down(float lx, float ly); void drag(float lx, float ly); void up(); }
     EntListener ent;
     int selKind, selIdx = -1;          // 0 nada, 1 objeto, 2 anillo
@@ -52,7 +52,7 @@ final class LevelView extends View {
     int ph() { return bgPlane ? lv.bgH : lv.fgH; }
 
     /** Valor de layout -> índice de chunk (en S1 el 0 es vacío y el resto va desplazado una posición). */
-    int chunkOf(int v) { v &= 0x7F; return lv.game == LevelData.Game.S1 ? v - 1 : v; }
+    int chunkOf(int v) { return lv.game == LevelData.Game.S1 ? (v & 0x7F) - 1 : v & 0xFF; }
 
     void invalidateAll() { cache.clear(); invalidate(); }
     void invalidateChunk(int chunk) { cache.remove(chunk); invalidate(); }
@@ -81,11 +81,17 @@ final class LevelView extends View {
         int x1 = Math.min(w - 1, (int) Math.floor((getWidth() - ox) / cs)), y1 = Math.min(h - 1, (int) Math.floor((getHeight() - oy) / cs));
         for (int y = y0; y <= y1; y++)
             for (int x = x0; x <= x1; x++) {
-                int ch = chunkOf(d[y * w + x] & 255);
+                int cv0 = d[y * w + x] & 255;
+                int ch = chunkOf(cv0);
                 Bitmap b = bmp(ch);
                 src.set(0, 0, cp, cp);
                 dst.set(Math.round(ox + x * cs), Math.round(oy + y * cs), Math.round(ox + (x + 1) * cs), Math.round(oy + (y + 1) * cs));
                 cv.drawBitmap(b, src, dst, p);
+                if (lv.game == LevelData.Game.S1 && (cv0 & 0x80) != 0 && cs > 12) {
+                    line.setColor(0xFFFFD000);
+                    cv.drawRect(dst.left + 2, dst.top + 2, dst.left + 2 + Math.max(6, cs / 8), dst.top + 2 + Math.max(6, cs / 8), line);
+                    line.setColor(0x55FFFFFF);
+                }
             }
         if (grid && cs > 12) {
             for (int x = x0; x <= x1 + 1; x++) cv.drawLine(ox + x * cs, oy + y0 * cs, ox + x * cs, oy + (y1 + 1) * cs, line);
@@ -137,12 +143,12 @@ final class LevelView extends View {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 lx = e.getX(); ly = e.getY(); moved = false; scaling = false; lastCx = lastCy = -1;
-                if (tool != PAN) hit(e.getX(), e.getY());
+                if (tool != PAN && tool < ENT_SEL || tool == LOOP) hit(e.getX(), e.getY());
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (scaling) { lx = e.getX(); ly = e.getY(); return true; }
                 if (tool == PAN) { ox += e.getX() - lx; oy += e.getY() - ly; lx = e.getX(); ly = e.getY(); invalidate(); }
-                else if (tool == PAINT) hit(e.getX(), e.getY());
+                else if (tool == PAINT || tool == LOOP) hit(e.getX(), e.getY());
                 return true;
             case MotionEvent.ACTION_UP:
                 if (scaling) { scaling = false; return true; }

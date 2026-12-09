@@ -28,7 +28,7 @@ import java.io.OutputStream;
 
 /** Compositor SMPS: piano roll por canal (FM1-5, PSG1-3), reproducción con el motor SMPS y exportación a .bin y .asm. */
 public class CompositorActivity extends Activity {
-    private static final int REQ_ASM = 1, REQ_BIN = 2, REQ_OUT_ASM = 3, REQ_SONG = 4, REQ_MIDI_IN = 5, REQ_MIDI_OUT = 6;
+    private static final int REQ_ASM = 1, REQ_BIN = 2, REQ_OUT_ASM = 3, REQ_SONG = 4, REQ_MIDI_IN = 5, REQ_MIDI_OUT = 6, REQ_DIR = 7;
     private final SmpsSong song = new SmpsSong();
     private PianoRollView roll;
     private Spinner inst;
@@ -79,6 +79,10 @@ public class CompositorActivity extends Activity {
         root.addView(r1);
 
         LinearLayout r1b = new LinearLayout(this);
+        r1b.addView(btn("Instrumentos de carpeta", new View.OnClickListener() { public void onClick(View v) {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            startActivityForResult(i, REQ_DIR);
+        } }), new LinearLayout.LayoutParams(0, -2, 1f));
         r1b.addView(btn("Importar MIDI", new View.OnClickListener() { public void onClick(View v) { pick(REQ_MIDI_IN); } }), new LinearLayout.LayoutParams(0, -2, 1f));
         r1b.addView(btn("Exportar MIDI", new View.OnClickListener() { public void onClick(View v) { save(REQ_MIDI_OUT, "cancion.mid"); } }), new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(r1b);
@@ -179,7 +183,7 @@ public class CompositorActivity extends Activity {
         r4.addView(volBar, new LinearLayout.LayoutParams(0, -2, 2f));
         root.addView(r4);
 
-        info = label("Toca la rejilla para poner/quitar notas (suenan con el instrumento del canal; también al tocar una tecla). Arrastra el borde de una nota para alargarla. «Cargar driver .asm» acepta el driver, _smps2asm_inc.asm y canciones .asm.");
+        info = label("Toca la rejilla para poner/quitar notas (suenan con el instrumento del canal; también al tocar una tecla). Arrastra el borde de una nota para alargarla. «Cargar driver .asm» acepta el driver, _smps2asm_inc.asm y canciones .asm; «Instrumentos de carpeta» lee todos los .asm de una carpeta (por ejemplo sound/music).");
         info.setTextSize(11);
         root.addView(info);
 
@@ -363,6 +367,7 @@ public class CompositorActivity extends Activity {
         super.onActivityResult(req, res, data);
         if (res != RESULT_OK || data == null) return;
         if (req == REQ_ASM) { loadAsmFiles(data); return; }
+        if (req == REQ_DIR) { loadVoicesFromTree(data.getData()); return; }
         if (req == REQ_SONG) { loadSongFile(data.getData()); return; }
         if (req == REQ_MIDI_IN) { loadMidiFile(data.getData()); return; }
         if (data.getData() == null) return;
@@ -486,6 +491,51 @@ public class CompositorActivity extends Activity {
     private boolean stop0() {
         if (playing) { stop(); return true; }
         return false;
+    }
+
+    /** Carga los instrumentos de todos los .asm de una carpeta (y subcarpetas), por ejemplo sound/music y sound/sfx. */
+    private void loadVoicesFromTree(final Uri tree) {
+        if (tree == null) return;
+        info.setText("Leyendo la carpeta…");
+        new Thread(new Runnable() { public void run() {
+            final int[] cnt = new int[3];       // archivos, instrumentos nuevos, repetidos aprox.
+            final StringBuilder err = new StringBuilder();
+            try {
+                String rootId = android.provider.DocumentsContract.getTreeDocumentId(tree);
+                walkTree(tree, rootId, 0, cnt, err);
+            } catch (Exception e) { err.append("Error: ").append(e.getMessage()).append('\n'); }
+            runOnUiThread(new Runnable() { public void run() {
+                refreshInst();
+                String m = cnt[0] + " archivos .asm leídos, " + cnt[1] + " instrumentos nuevos (total " + song.voices.size() + ").";
+                info.setText(m);
+                new AlertDialog.Builder(CompositorActivity.this).setTitle("Instrumentos de la carpeta").setMessage(m + (err.length() > 0 ? "\n\n" + err : "")).setPositiveButton("OK", null).show();
+            } });
+        } }).start();
+    }
+
+    private void walkTree(Uri tree, String docId, int depth, int[] cnt, StringBuilder err) throws Exception {
+        if (depth > 4 || cnt[0] > 600) return;
+        Uri kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
+        java.util.List<String[]> list = new java.util.ArrayList<String[]>();
+        android.database.Cursor c = getContentResolver().query(kids, new String[] {
+            android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE }, null, null, null);
+        try { while (c != null && c.moveToNext()) list.add(new String[] {c.getString(0), c.getString(1), c.getString(2)}); }
+        finally { if (c != null) c.close(); }
+        for (String[] d : list) {
+            if (android.provider.DocumentsContract.Document.MIME_TYPE_DIR.equals(d[2])) { walkTree(tree, d[0], depth + 1, cnt, err); continue; }
+            if (!d[1].toLowerCase(java.util.Locale.US).endsWith(".asm")) continue;
+            try {
+                Uri u = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, d[0]);
+                InputStream in = getContentResolver().openInputStream(u);
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                try { byte[] b = new byte[65536]; int n; while ((n = in.read(b)) > 0) bo.write(b, 0, n); } finally { in.close(); }
+                int before = song.voices.size();
+                song.loadDriverAsm(bo.toString("UTF-8"), d[1]);
+                cnt[0]++; cnt[1] += song.voices.size() - before;
+            } catch (Exception e) { err.append(d[1]).append(": ").append(e.getMessage()).append('\n'); }
+        }
     }
 
     private void loadAsmFiles(Intent data) {

@@ -45,9 +45,16 @@ public class LevelActivity extends Activity {
     int pendingSlot = -1;
 
     /** Un archivo de baldosas / bloques / chunks; varios se juntan (primario + secundario) en posiciones distintas. */
-    static final class Seg { Uri uri; String name; int off, len; }
+    static final class Seg { Uri uri; String name; int off, len; int romOff = -1, romComp; }
     final java.util.ArrayList<java.util.ArrayList<Seg>> segs = new java.util.ArrayList<java.util.ArrayList<Seg>>();
     int pendingSeg = 0;
+    // ROM abierta (para ROMs sin disassembly): se buscan bloques comprimidos y el usuario elige cuál es cada cosa
+    byte[] rom;
+    String romName = "";
+    java.util.List<RomScan.Hit> hits = new java.util.ArrayList<RomScan.Hit>();
+    int[] nextRom = null;                       // {desplazamiento, bytes comprimidos} del siguiente bloque cargado desde la ROM
+    final int[] romOffSlot = new int[NSLOT], romLenSlot = new int[NSLOT];
+    static final int REQ_ROM = 400, REQ_TREE = 401;
     { for (int i = 0; i < 3; i++) segs.add(new java.util.ArrayList<Seg>()); }
 
     static boolean isSeg(int s) { return s == TILES || s == BLOCKS || s == CHUNKS; }
@@ -87,6 +94,13 @@ public class LevelActivity extends Activity {
         } });
         top.addView(planeBtn, new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(top);
+
+        LinearLayout top2 = new LinearLayout(this);
+        top2.addView(btn("Abrir ROM", new View.OnClickListener() { public void onClick(View v) { pickFile(REQ_ROM); } }), new LinearLayout.LayoutParams(0, -2, 1f));
+        top2.addView(btn("Guardar todo en carpeta", new View.OnClickListener() { public void onClick(View v) {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE);
+        } }), new LinearLayout.LayoutParams(0, -2, 1.4f));
+        root.addView(top2);
 
         final LinearLayout files = new LinearLayout(this);
         files.setOrientation(LinearLayout.VERTICAL);
@@ -199,12 +213,12 @@ public class LevelActivity extends Activity {
     private View slotRow(final int s) {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
-        openBtn[s] = btn(SLOT[s], new View.OnClickListener() { public void onClick(View v) { pendingSlot = s; pickFile(REQ_OPEN + s); } });
+        openBtn[s] = btn(SLOT[s], new View.OnClickListener() { public void onClick(View v) { pendingSlot = s; chooseSource(s, false); } });
         r.addView(openBtn[s], new LinearLayout.LayoutParams(0, -2, 2f));
         fmtSp[s] = new Spinner(this);
         fmtSp[s].setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, GfxCodec.NAMES));
         r.addView(fmtSp[s], new LinearLayout.LayoutParams(0, -2, 2f));
-        if (isSeg(s)) r.addView(btn("+", new View.OnClickListener() { public void onClick(View v) { pendingSlot = s; pickFile(REQ_ADD + s); } }), new LinearLayout.LayoutParams(0, -2, 0.8f));
+        if (isSeg(s)) r.addView(btn("+", new View.OnClickListener() { public void onClick(View v) { pendingSlot = s; chooseSource(s, true); } }), new LinearLayout.LayoutParams(0, -2, 0.8f));
         r.addView(btn("Guardar", new View.OnClickListener() { public void onClick(View v) { save(s); } }), new LinearLayout.LayoutParams(0, -2, 1.5f));
         rows[s] = r;
         return r;
@@ -239,6 +253,8 @@ public class LevelActivity extends Activity {
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         Uri u = data.getData();
         try {
+            if (req == REQ_ROM) { openRom(u); return; }
+            if (req == REQ_TREE) { saveAllToTree(u); return; }
             if (req >= REQ_SAVE && req < REQ_SAVE + NSLOT) {
                 int s = req - REQ_SAVE;
                 if (isSeg(s)) {
@@ -291,6 +307,7 @@ public class LevelActivity extends Activity {
             case PAL: rn.loadPalette(d, 0); break;
         }
         uris[s] = u; names[s] = name; loaded[s] = true; dirty[s] = false;
+        if (nextRom != null) { romOffSlot[s] = nextRom[0]; romLenSlot[s] = nextRom[1]; nextRom = null; } else romOffSlot[s] = -1;
         openBtn[s].setText(SLOT[s] + ": " + name);
         onDataChanged(s);
         Toast.makeText(this, name + " cargado", Toast.LENGTH_SHORT).show();
@@ -334,6 +351,7 @@ public class LevelActivity extends Activity {
         java.util.ArrayList<Seg> l = segs.get(s);
         if (replace) l.clear();
         Seg g = new Seg(); g.uri = u; g.name = name; g.off = off; g.len = n;
+        if (nextRom != null) { g.romOff = nextRom[0]; g.romComp = nextRom[1]; nextRom = null; }
         l.add(g);
         loaded[s] = true; dirty[s] = false;
         StringBuilder sb = new StringBuilder(SLOT[s] + ": ");
@@ -381,6 +399,178 @@ public class LevelActivity extends Activity {
         startActivityForResult(i, REQ_SAVE + s);
     }
 
+    // =====================================================================
+    // ROM sin disassembly: buscar bloques comprimidos, elegir, y guardar en una carpeta
+    // =====================================================================
+    void openRom(final Uri u) throws Exception {
+        rom = readAll(u);
+        romName = displayName(u);
+        hits.clear();
+        toast("Buscando bloques comprimidos en " + romName + "…");
+        final byte[] r = rom;
+        new Thread(new Runnable() { public void run() {
+            final java.util.List<RomScan.Hit> h = RomScan.scan(r, RomScan.F_NEM | RomScan.F_KOS | RomScan.F_KOSM, 128, new RomScan.Progress() {
+                int last = -1;
+                public void update(final int pct) { if (pct / 10 != last) { last = pct / 10; runOnUiThread(new Runnable() { public void run() { status.setText("Buscando en la ROM… " + pct + "%"); } }); } }
+                public boolean cancelled() { return r != rom; }
+            });
+            runOnUiThread(new Runnable() { public void run() {
+                if (r != rom) return;
+                hits = h;
+                updateStatus();
+                new AlertDialog.Builder(LevelActivity.this).setTitle(romName)
+                    .setMessage(h.size() + " bloques comprimidos encontrados (Nemesis, Kosinski, KosinskiM).\n\nAhora tocá una ranura (Baldosas, Bloques, Chunks…) y elegí «Desde la ROM» para escoger cuál es cada cosa. Primero elegí el juego en el selector de arriba (S1, S2 o S3K) según el formato de tu ROM.")
+                    .setPositiveButton("OK", null).show();
+            } });
+        } }).start();
+    }
+
+    /** Si hay ROM abierta pregunta de dónde cargar; si no, abre el selector de archivos como siempre. */
+    void chooseSource(final int s, final boolean add) {
+        if (rom == null) { pickFile((add ? REQ_ADD : REQ_OPEN) + s); return; }
+        boolean packed = isSeg(s);
+        String[] opts = packed
+            ? new String[] {"Desde la ROM: elegir de la lista", "Desde la ROM: por posición (hex)", "Desde un archivo"}
+            : new String[] {"Desde la ROM: por posición (hex)", "Desde un archivo"};
+        final boolean pk = packed;
+        new AlertDialog.Builder(this).setTitle(SLOT[s] + (add ? " (añadir)" : "")).setItems(opts, new android.content.DialogInterface.OnClickListener() {
+            public void onClick(android.content.DialogInterface d, int w) {
+                int k = pk ? w : w + 1;
+                if (k == 0) romList(s, add, true); else if (k == 1) romOffset(s, add); else pickFile((add ? REQ_ADD : REQ_OPEN) + s);
+            } }).show();
+    }
+
+    private boolean fits(int s, RomScan.Hit h) {
+        if (s == TILES) return h.size % 32 == 0;
+        if (s == BLOCKS) return h.size % 8 == 0;
+        return h.size % (lv.chunkWords() * 2) == 0;
+    }
+
+    void romList(final int s, final boolean add, final boolean filter) {
+        final java.util.List<RomScan.Hit> l = new java.util.ArrayList<RomScan.Hit>();
+        for (RomScan.Hit h : hits) if (!filter || fits(s, h)) l.add(h);
+        if (l.isEmpty()) { toast("No hay bloques que encajen; probá «mostrar todos»"); }
+        String[] items = new String[l.size() + 1];
+        items[0] = filter ? "— mostrar todos (" + hits.size() + ") —" : "— solo los que encajan —";
+        for (int i = 0; i < l.size(); i++) {
+            RomScan.Hit h = l.get(i);
+            items[i + 1] = String.format("$%06X  %s  %d→%d B  %s", h.off, GfxCodec.NAMES[h.fmt], h.comp, h.size, h.hint());
+        }
+        new AlertDialog.Builder(this).setTitle(SLOT[s] + ": bloques de la ROM").setItems(items, new android.content.DialogInterface.OnClickListener() {
+            public void onClick(android.content.DialogInterface d, int w) {
+                if (w == 0) { romList(s, add, !filter); return; }
+                romPreview(s, add, l.get(w - 1));
+            } }).setNegativeButton("Cancelar", null).show();
+    }
+
+    /** Vista previa como hoja de baldosas para reconocer el gráfico antes de usarlo. */
+    void romPreview(final int s, final boolean add, final RomScan.Hit h) {
+        byte[] slice = java.util.Arrays.copyOfRange(rom, h.off, Math.min(rom.length, h.off + h.comp + 16));
+        GfxCodec.R r = GfxCodec.open(slice, null, h.fmt);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(16, 8, 16, 8);
+        TextView t = new TextView(this);
+        t.setText(String.format("$%06X · %s · %d bytes descomprimidos\n%s", h.off, GfxCodec.NAMES[h.fmt], h.size, h.hint()));
+        box.addView(t);
+        LevelRenderer pr = new LevelRenderer(lv);
+        pr.tiles = r.data;
+        for (int l = 0; l < 4; l++) System.arraycopy(rn.pal[l], 0, pr.pal[l], 0, 16);
+        int nt = Math.min(r.data.length / 32, 1024), cols = 16, rows = Math.max(1, (nt + cols - 1) / cols), w = cols * 8;
+        int[] px = new int[w * rows * 8];
+        for (int i = 0; i < px.length; i++) px[i] = 0xFF202020;
+        for (int i = 0; i < nt; i++) pr.drawTile(i, px, w, (i % cols) * 8, (i / cols) * 8, false, false);
+        PickGrid g = new PickGrid(this);
+        g.set(px, 8, cols, nt);
+        box.addView(g);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        new AlertDialog.Builder(this).setTitle("Vista previa").setView(sv)
+            .setPositiveButton("Usar aquí", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int x) { useHit(s, add, h); } })
+            .setNegativeButton("Volver", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int x) { romList(s, add, true); } }).show();
+    }
+
+    void useHit(int s, boolean add, RomScan.Hit h) {
+        byte[] slice = java.util.Arrays.copyOfRange(rom, h.off, Math.min(rom.length, h.off + h.comp + 16));
+        String name = String.format("rom_%06X%s", h.off, GfxCodec.extFor(h.fmt));
+        fmtSp[s].setSelection(h.fmt);
+        nextRom = new int[] {h.off, h.comp};
+        try {
+            if (add) askOffset(s, null, slice, name); else load(s, null, slice, name);
+        } catch (Exception e) { toast("Error: " + e.getMessage()); }
+    }
+
+    /** Carga por posición: para datos sin comprimir (layout, objetos, anillos, paleta) o bloques que el escáner no vio. */
+    void romOffset(final int s, final boolean add) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(24, 8, 24, 8);
+        TextView t1 = new TextView(this); t1.setText("Posición en la ROM (hex)"); box.addView(t1);
+        final android.widget.EditText eo = new android.widget.EditText(this); eo.setSingleLine(true); eo.setHint("por ejemplo 0A3C00"); box.addView(eo);
+        TextView t2 = new TextView(this); t2.setText(isSeg(s) ? "Bytes a leer (hex; en comprimidos puede ser de sobra)" : "Bytes a leer (hex)"); box.addView(t2);
+        final android.widget.EditText el = new android.widget.EditText(this); el.setSingleLine(true);
+        el.setText(isSeg(s) ? "10000" : s == PAL ? "80" : s == LAYFG || s == LAYBG ? "2000" : "1000");
+        box.addView(el);
+        new AlertDialog.Builder(this).setTitle(SLOT[s] + " desde la ROM").setView(box)
+            .setPositiveButton("Cargar", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
+                try {
+                    int off = Integer.parseInt(eo.getText().toString().trim().replace("$", "").replace("0x", ""), 16);
+                    int len = Integer.parseInt(el.getText().toString().trim(), 16);
+                    if (off < 0 || off >= rom.length) throw new Exception("posición fuera de la ROM");
+                    byte[] slice = java.util.Arrays.copyOfRange(rom, off, Math.min(rom.length, off + len));
+                    String name = String.format("rom_%06X", off);
+                    nextRom = new int[] {off, slice.length};
+                    if (add) askOffset(s, null, slice, name); else load(s, null, slice, name);
+                } catch (Exception e) { toast("Error: " + e.getMessage()); }
+            } }).setNegativeButton("Cancelar", null).show();
+    }
+
+    /** Escribe en la carpeta elegida un archivo por cada cosa cargada (recomprimida) y un LEEME con su origen en la ROM. */
+    void saveAllToTree(Uri tree) throws Exception {
+        String rootId = android.provider.DocumentsContract.getTreeDocumentId(tree);
+        Uri parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, rootId);
+        StringBuilder rep = new StringBuilder("Archivos del editor de levels");
+        if (!romName.isEmpty()) rep.append(" (ROM: ").append(romName).append(')');
+        rep.append("\n\n");
+        int count = 0;
+        for (int s = 0; s < NSLOT; s++) {
+            if (!loaded[s]) continue;
+            try {
+                if (isSeg(s)) {
+                    java.util.ArrayList<Seg> l = segs.get(s);
+                    for (int i = 0; i < l.size(); i++) {
+                        Seg g = l.get(i);
+                        byte[] out = segBytes(s, i);
+                        String base = (g.name == null ? SLOT[s] : g.name).replaceAll("\\.[A-Za-z0-9]{1,4}$", "");
+                        String fn = base + GfxCodec.extFor(fmtSp[s].getSelectedItemPosition());
+                        writeInTree(parent, fn, out);
+                        rep.append(fn).append("  [").append(SLOT[s]).append("]  ").append(out.length).append(" bytes");
+                        if (g.romOff >= 0) rep.append("  — origen en la ROM: $").append(String.format("%06X", g.romOff)).append(", ocupaba ").append(g.romComp).append(" bytes");
+                        rep.append('\n'); count++;
+                    }
+                } else if (s != PAL) {
+                    byte[] out = serialize(s);
+                    String base = (names[s] == null ? SLOT[s].toLowerCase().replace(' ', '_') : names[s]).replaceAll("\\.[A-Za-z0-9]{1,4}$", "");
+                    String fn = base + ".bin";
+                    writeInTree(parent, fn, out);
+                    rep.append(fn).append("  [").append(SLOT[s]).append("]  ").append(out.length).append(" bytes");
+                    if (romOffSlot[s] >= 0) rep.append("  — origen en la ROM: $").append(String.format("%06X", romOffSlot[s])).append(", ocupaba ").append(romLenSlot[s]).append(" bytes");
+                    rep.append('\n'); count++;
+                }
+            } catch (Exception e) { rep.append("Error en ").append(SLOT[s]).append(": ").append(e.getMessage()).append('\n'); }
+        }
+        rep.append("\nSi un archivo comprimido ocupa más que el original, no cabe en su lugar: hay que reubicarlo en la ROM y cambiar su puntero.\n");
+        writeInTree(parent, "LEEME.txt", rep.toString().getBytes("UTF-8"));
+        new AlertDialog.Builder(this).setTitle("Guardado en la carpeta").setMessage(count + " archivos escritos, con un LEEME.txt que indica de dónde salió cada uno en la ROM.").setPositiveButton("OK", null).show();
+    }
+
+    private void writeInTree(Uri parent, String name, byte[] data) throws Exception {
+        Uri f = android.provider.DocumentsContract.createDocument(getContentResolver(), parent, "application/octet-stream", name);
+        if (f == null) throw new Exception("no se pudo crear " + name);
+        OutputStream os = getContentResolver().openOutputStream(f);
+        try { os.write(data); } finally { os.close(); }
+    }
+
     /** Guarda los archivos de la ranura desde el índice i; si uno no se puede escribir, pide destino y sigue después. */
     void saveFrom(int s, int i) {
         java.util.ArrayList<Seg> l = segs.get(s);
@@ -409,7 +599,7 @@ public class LevelActivity extends Activity {
         return best == i;
     }
 
-    void writeSeg(int s, int i) throws Exception {
+    byte[] segBytes(int s, int i) throws Exception {
         Seg g = segs.get(s).get(i);
         byte[] w = whole(s);
         int ub = unitBytes(s), total = w.length / ub;
@@ -418,6 +608,15 @@ public class LevelActivity extends Activity {
         byte[] part = java.util.Arrays.copyOfRange(w, from * ub, end * ub);
         byte[] out = GfxCodec.encode(fmtSp[s].getSelectedItemPosition(), part);
         if (out == null) throw new Exception("no se pudo comprimir");
+        return out;
+    }
+
+    void writeSeg(int s, int i) throws Exception {
+        Seg g = segs.get(s).get(i);
+        byte[] w = whole(s);
+        int ub = unitBytes(s), total = w.length / ub;
+        int end = lastSeg(s, i) ? total : Math.min(total, g.off + g.len);
+        byte[] out = segBytes(s, i);
         OutputStream os = getContentResolver().openOutputStream(g.uri, "wt");
         if (os == null) throw new Exception("no se pudo escribir");
         try { os.write(out); } finally { os.close(); }
@@ -631,6 +830,6 @@ public class LevelActivity extends Activity {
 
     void updateStatus() {
         String[] tn = {"mover", "pintar", "gotero", "entidad", "añadir objeto", "añadir anillo", "loop", "goma"};
-        status.setText(lv.numBlocks() + " bloques · " + lv.numChunks() + " chunks · " + rn.numTiles() + " baldosas · chunk activo " + selValue + " · " + lv.objs.size() + " obj · " + lv.rings.size() + " anillos · modo " + tn[view.tool]);
+        status.setText(lv.numBlocks() + " bloques · " + lv.numChunks() + " chunks · " + rn.numTiles() + " baldosas · chunk activo " + selValue + (rom != null ? " · ROM " + hits.size() + " bloques" : "") + " · " + lv.objs.size() + " obj · " + lv.rings.size() + " anillos · modo " + tn[view.tool]);
     }
 }

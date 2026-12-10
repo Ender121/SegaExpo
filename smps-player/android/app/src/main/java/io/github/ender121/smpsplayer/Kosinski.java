@@ -14,6 +14,55 @@ final class Kosinski {
         return decode0(Arrays.copyOf(s, s.length + 4), off, s.length);
     }
 
+    /**
+     * Prueba rápida para escanear ROMs: recorre el flujo sin guardar nada. s debe llevar 4 bytes de relleno.
+     * Devuelve el tamaño descomprimido (y deja en used[0] los bytes comprimidos) o -1 si no es un flujo válido.
+     */
+    static int probe(byte[] s, int off, int srcLen, int maxOut, int maxIn, int[] used) {
+        int n = 0, p = off, desc, left;
+        try {
+            if (p + 2 > srcLen) return -1;
+            desc = (s[p] & 255) | ((s[p + 1] & 255) << 8); p += 2; left = 16;
+            while (true) {
+                if (p - off > maxIn) return -1;
+                int bit = desc & 1; desc >>= 1;
+                if (--left == 0) { desc = (s[p] & 255) | ((s[p + 1] & 255) << 8); p += 2; left = 16; }
+                if (bit != 0) { p++; if (++n > maxOut) return -1; continue; }
+                int dist, len;
+                bit = desc & 1; desc >>= 1;
+                if (--left == 0) { desc = (s[p] & 255) | ((s[p + 1] & 255) << 8); p += 2; left = 16; }
+                if (bit == 0) {
+                    int c = 0;
+                    for (int i = 0; i < 2; i++) {
+                        c = (c << 1) | (desc & 1); desc >>= 1;
+                        if (--left == 0) { desc = (s[p] & 255) | ((s[p + 1] & 255) << 8); p += 2; left = 16; }
+                    }
+                    len = c + 2;
+                    dist = 256 - (s[p++] & 255);
+                } else {
+                    int d0 = s[p++] & 255, d1 = s[p++] & 255;
+                    dist = 0x2000 - (((d1 & 0xF8) << 5) | d0);
+                    int c = d1 & 7;
+                    if (c != 0) len = c + 2;
+                    else {
+                        int b = s[p++] & 255;
+                        if (b == 0) break;
+                        if (b == 1) continue;
+                        len = b + 1;
+                    }
+                }
+                if (dist > n || dist < 1) return -1;
+                n += len;
+                if (n > maxOut) return -1;
+            }
+        } catch (ArrayIndexOutOfBoundsException e) {
+            return -1;
+        }
+        if (p > srcLen) return -1;
+        used[0] = p - off;
+        return n;
+    }
+
     // s lleva 4 bytes de relleno: al consumir el último bit de un descriptor se lee el siguiente aunque ya no haga falta.
     private static Block decode0(byte[] s, int off, int srcLen) {
         ByteArrayOutputStream o = new ByteArrayOutputStream();

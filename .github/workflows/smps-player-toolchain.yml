@@ -16,7 +16,7 @@ jobs:
       GCC: 13.2.0
       TARGET: m68k-elf
       HOSTTRIPLE: armv7a-linux-androideabi
-      API: 21
+      API: 24
     steps:
       - name: Dependencias
         run: sudo apt-get update && sudo apt-get install -y build-essential texinfo flex bison libgmp-dev libmpfr-dev libmpc-dev wget xz-utils
@@ -40,20 +40,27 @@ jobs:
           cd ../ng && ../gcc-$GCC/configure --target=$TARGET --prefix=$P --disable-nls --enable-languages=c --without-headers --disable-threads --disable-shared --disable-libssp --disable-libgomp --disable-libquadmath --disable-libatomic --disable-multilib --with-newlib && make -j$(nproc) all-gcc all-target-libgcc && make install-gcc install-target-libgcc
       - name: 2) Cruzado a Android armv7
         run: |
+          set -eu
           NDK=$ANDROID_HOME/ndk/26.3.11579264
           TC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
           export PATH=$HOME/native/bin:$TC:$PATH
           export CC=$TC/${HOSTTRIPLE}${API}-clang CXX=$TC/${HOSTTRIPLE}${API}-clang++ AR=$TC/llvm-ar RANLIB=$TC/llvm-ranlib STRIP=$TC/llvm-strip
           export CC_FOR_BUILD=gcc CXX_FOR_BUILD=g++
-          OUT=$HOME/out/m68k-elf; mkdir -p $OUT
+          OUT=$HOME/out/m68k-elf; mkdir -p $OUT/lib/gcc
           cd ~/w && mkdir -p ab ag
-          cd ab && ../binutils-$BINUTILS/configure --host=arm-linux-androideabi --build=x86_64-linux-gnu --target=$TARGET --prefix=$OUT --disable-nls --disable-werror --disable-gprofng --disable-plugins && make -j$(nproc) && make install
-          cd ../ag && ../gcc-$GCC/configure --host=arm-linux-androideabi --build=x86_64-linux-gnu --target=$TARGET --prefix=$OUT --disable-nls --enable-languages=c --without-headers --disable-threads --disable-shared --disable-libssp --disable-libgomp --disable-libquadmath --disable-libatomic --disable-multilib --disable-bootstrap --with-newlib --disable-plugin && make -j$(nproc) all-gcc && make install-gcc
-          # libgcc ya compilada por la nativa: se copia
-          cp -r $HOME/native/lib/gcc/$TARGET $OUT/lib/gcc/ || true
+          cd ab
+          ../binutils-$BINUTILS/configure --host=arm-linux-androideabi --build=x86_64-linux-gnu --target=$TARGET --prefix=$OUT --disable-nls --disable-werror --disable-gprofng --disable-plugins --disable-gdb --disable-sim
+          make -j$(nproc)
+          make install
+          cd ../ag
+          ../gcc-$GCC/configure --host=arm-linux-androideabi --build=x86_64-linux-gnu --target=$TARGET --prefix=$OUT --disable-nls --enable-languages=c --without-headers --disable-threads --disable-shared --disable-libssp --disable-libgomp --disable-libquadmath --disable-libatomic --disable-multilib --disable-bootstrap --with-newlib --disable-plugin --disable-lto
+          make -j$(nproc) all-gcc
+          make install-gcc
+          cp -r $HOME/native/lib/gcc/$TARGET $OUT/lib/gcc/
+          ls -R $OUT | head -60
       - name: Empaquetar
         run: |
-          cd ~/out && find . -name '*.la' -delete && rm -rf m68k-elf/share/man m68k-elf/share/info
+          set -eu; cd ~/out && find . -name '*.la' -delete && rm -rf m68k-elf/share/man m68k-elf/share/info
           file m68k-elf/bin/m68k-elf-ld m68k-elf/libexec/gcc/m68k-elf/*/cc1 || true
           tar cJf m68k-elf-android-armv7.tar.xz m68k-elf && ls -lh m68k-elf-android-armv7.tar.xz
       - uses: actions/upload-artifact@v4

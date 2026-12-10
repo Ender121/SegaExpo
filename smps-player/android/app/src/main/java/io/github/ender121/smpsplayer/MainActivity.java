@@ -200,6 +200,15 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(a2c);
+        Button g2a = new Button(this);
+        g2a.setText("Convertidor C → ASM (AS)");
+        g2a.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                pauseAudio();
+                startActivity(new Intent(MainActivity.this, GnuToAsActivity.class));
+            }
+        });
+        root.addView(g2a);
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
         sv.addView(root);
         setContentView(sv);

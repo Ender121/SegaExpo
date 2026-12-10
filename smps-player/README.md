@@ -226,3 +226,7 @@ Probado con los 127 archivos de `_incObj` de s1disasm (16 391 instrucciones, 111
 ### Detección automática de niveles en una ROM
 
 Tras *Abrir ROM*, el botón **Niveles** busca tablas de punteros a datos comprimidos (Nemesis/Kosinski/KosinskiM) y los agrupa por nivel (baldosas, bloques, chunks); al elegir uno se cargan los tres de un toque. Para el layout, en los slots de layout aparece **detectar layouts**. Funciona solo si la ROM mantiene tablas de punteros estilo S1/S2/S3K; los roles se deducen por tamaño, así que conviene revisar y corregir con *por posición (hex)*.
+
+### Convertidor C → ASM (sintaxis AS)
+
+Botón **Convertidor C → ASM (AS)**: abrís el `.s` que genera `m68k-elf-gcc -S` y lo convierte a la sintaxis de AS (la de los disasm de Sonic): registros sin `%`, `jXX`→`bXX`, `dc.b/dc.w/dc.l`, `align`, secciones ordenadas (.text, .rodata, .data, .bss), etiquetas `.L3`→`_L3`, pc-relativo y MIT (`a0@+`). Lista los símbolos externos (libgcc/SGDK). Verificado ensamblando la salida con `asl` en tres niveles de optimización (-O0/-O2/-Os). Los `.s` se generan con el toolchain de `smps-player-toolchain.yml` (todavía no integrado en la app).

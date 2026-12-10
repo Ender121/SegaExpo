@@ -45,6 +45,10 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false" />
         <activity
+            android:name=".PaletteActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false" />
+        <activity
             android:name=".LevelActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false" />

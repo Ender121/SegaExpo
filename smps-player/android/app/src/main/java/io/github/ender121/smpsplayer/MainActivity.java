@@ -218,6 +218,15 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(cmp);
+        Button palBtn = new Button(this);
+        palBtn.setText("Editor de paletas");
+        palBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                pauseAudio();
+                startActivity(new Intent(MainActivity.this, PaletteActivity.class));
+            }
+        });
+        root.addView(palBtn);
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
         sv.addView(root);
         setContentView(sv);

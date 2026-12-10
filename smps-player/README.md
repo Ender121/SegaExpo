@@ -239,3 +239,7 @@ Botón **Compilar C (SGDK) → ROM / ASM**. El workflow `smps-player-toolchain` 
 - **Carpeta → ASM (AS)**: `gcc -S` + conversor GnuToAs.
 - **Ejemplo hola mundo**: el sample de SGDK.
 - Limitaciones: sin recursos `.res` (rescomp es Java), sin Z80 propio (`.s80`), sin LTO. En Android 10+ ejecutar binarios de la carpeta de la app puede estar bloqueado; en Android 7 funciona.
+
+### Editor de paletas
+
+Botón **Editor de paletas**: 4 líneas x 16 colores de Mega Drive (9 bits, 3 por canal). Tocás un color y lo ajustás con sliders R/G/B o escribiendo el hex 0BGR. Abre `.bin` crudo (big-endian) o texto `.asm`/`.c` con `$XXXX`/`0xXXXX`; guarda `.bin`; exporta a `dc.w` o a C de SGDK (`PAL_setPalette`). Incluye degradé entre dos colores, copiar/pegar color y línea, invertir, aclarar/oscurecer, fundido a negro, grises y deshacer.

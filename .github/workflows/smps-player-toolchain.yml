@@ -28,8 +28,8 @@ jobs:
       - name: Fuentes
         run: |
           mkdir -p ~/w && cd ~/w
-          wget -q https://ftpmirror.gnu.org/binutils/binutils-$BINUTILS.tar.xz
-          wget -q https://ftpmirror.gnu.org/gcc/gcc-$GCC/gcc-$GCC.tar.xz
+          wget -q --tries=5 --retry-connrefused --waitretry=5 https://ftp.gnu.org/gnu/binutils/binutils-$BINUTILS.tar.xz
+          wget -q --tries=5 --retry-connrefused --waitretry=5 https://ftp.gnu.org/gnu/gcc/gcc-$GCC/gcc-$GCC.tar.xz
           tar xf binutils-$BINUTILS.tar.xz; tar xf gcc-$GCC.tar.xz
           cd gcc-$GCC && ./contrib/download_prerequisites
       - name: 1) Toolchain nativa (x86_64 -> m68k-elf) para poder cruzar

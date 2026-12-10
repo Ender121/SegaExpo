@@ -4,6 +4,8 @@ name: smps-player-toolchain
 # Es manual: Actions -> smps-player-toolchain -> Run workflow. Deja m68k-elf-android-armv7.tar.xz como artefacto.
 on:
   workflow_dispatch:
+  push:
+    paths: ['.github/workflows/smps-player-toolchain.yml']
 
 jobs:
   toolchain:

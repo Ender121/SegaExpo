@@ -209,6 +209,15 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(g2a);
+        Button cmp = new Button(this);
+        cmp.setText("Compilar C (SGDK) → ROM / ASM");
+        cmp.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                pauseAudio();
+                startActivity(new Intent(MainActivity.this, CompileActivity.class));
+            }
+        });
+        root.addView(cmp);
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
         sv.addView(root);
         setContentView(sv);

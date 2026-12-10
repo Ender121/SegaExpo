@@ -147,6 +147,7 @@ final class GnuToAs {
         String s = m.toLowerCase();
         if (s.equals("jra") || s.equals("jbra")) return "bra";
         if (s.equals("jbsr")) return "bsr";
+        if (s.startsWith("jb") && s.length() >= 4) return "b" + s.substring(2);
         if (s.length() >= 3 && s.charAt(0) == 'j' && !s.equals("jsr") && !s.equals("jmp")) return "b" + s.substring(1);
         return null;
     }
@@ -201,7 +202,11 @@ final class GnuToAs {
         if (ops.isEmpty()) return ops;
         ops = ops.replaceAll("\\.L([A-Za-z0-9_]+)", "_L$1");
         ops = ops.replaceAll("([A-Za-z_][A-Za-z0-9_]*)\\.(\\d+)", "$1_$2");
-        String s = REG.matcher(ops).replaceAll(m -> m.group(1) != null ? "a6" : "a7");
+        Matcher rm = REG.matcher(ops);
+        StringBuffer rb = new StringBuffer();
+        while (rm.find()) rm.appendReplacement(rb, rm.group(1) != null ? "a6" : "a7");
+        rm.appendTail(rb);
+        String s = rb.toString();
         s = PFX.matcher(s).replaceAll("");
         // MIT: a0@+ a0@- a0@ a0@(8) a0@(8,d0:l)
         s = s.replaceAll("\\b([ad][0-7]|sp|pc)@\\+", "($1)+").replaceAll("\\b([ad][0-7]|sp)@-", "-($1)");

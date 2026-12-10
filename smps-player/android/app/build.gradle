@@ -42,6 +42,10 @@ android {
     packaging {
         jniLibs { useLegacyPackaging = true }
     }
+    // Toolchain m68k + SGDK (zip) descargado por el CI desde el workflow smps-player-toolchain.
+    def tcAssets = System.getenv('TOOLCHAIN_ASSETS') ?: ''
+    if (tcAssets) { sourceSets.main.assets.srcDirs += tcAssets }
+    androidResources { noCompress 'zip' }
     if (buildtoolsSrc) {
         sourceSets.main.assets.srcDirs += "${buildtoolsSrc}/assets"
     }

@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write   # para adjuntar el APK a un release
+  actions: read     # para bajar el toolchain m68k del workflow smps-player-toolchain
 
 jobs:
   apk:
@@ -57,6 +58,22 @@ jobs:
         run: |
           smps-player/buildtools/prepare.sh "$RUNNER_TEMP/buildtools"
           echo "BUILDTOOLS_SRC=$RUNNER_TEMP/buildtools" >> "$GITHUB_ENV"
+
+      - name: Toolchain m68k + SGDK (si ya hay una compilación del workflow smps-player-toolchain)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RID=$(gh run list --workflow smps-player-toolchain.yml --status success --limit 1 --json databaseId -q '.[0].databaseId' || true)
+          if [ -n "$RID" ]; then
+            mkdir -p "$RUNNER_TEMP/tcassets" "$RUNNER_TEMP/tcdl"
+            if gh run download "$RID" -n m68k-sgdk-android-armv7 -D "$RUNNER_TEMP/tcdl"; then
+              mv "$RUNNER_TEMP/tcdl/m68k-sgdk-android-armv7.zip" "$RUNNER_TEMP/tcassets/m68k-sgdk.zip"
+              ls -lh "$RUNNER_TEMP/tcassets"
+              echo "TOOLCHAIN_ASSETS=$RUNNER_TEMP/tcassets" >> "$GITHUB_ENV"
+            fi
+          else
+            echo "No hay toolchain compilado todavía: el APK sale sin compilador."
+          fi
 
       - name: Compilar APK
         working-directory: smps-player/android

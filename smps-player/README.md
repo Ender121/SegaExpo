@@ -222,3 +222,7 @@ Es una **traducción fiel**, no una decompilación "bonita": cada rutina (etique
 Lo que no sabe traducir (flags que vienen de otra rutina, `bsr` a etiquetas locales, datos mezclados con código, instrucciones de supervisor) queda como comentario `TODO`. Las constantes (`equ`) pasan a `#define`; los símbolos que vienen de otros archivos hay que definirlos.
 
 Probado con los 127 archivos de `_incObj` de s1disasm (16 391 instrucciones, 111 pendientes): 126 compilan como C sin errores. Se comprobó el comportamiento con un caso de prueba (bucle, flags, `ext`, `swap`, `neg`).
+
+### Detección automática de niveles en una ROM
+
+Tras *Abrir ROM*, el botón **Niveles** busca tablas de punteros a datos comprimidos (Nemesis/Kosinski/KosinskiM) y los agrupa por nivel (baldosas, bloques, chunks); al elegir uno se cargan los tres de un toque. Para el layout, en los slots de layout aparece **detectar layouts**. Funciona solo si la ROM mantiene tablas de punteros estilo S1/S2/S3K; los roles se deducen por tamaño, así que conviene revisar y corregir con *por posición (hex)*.

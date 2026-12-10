@@ -97,6 +97,7 @@ public class LevelActivity extends Activity {
 
         LinearLayout top2 = new LinearLayout(this);
         top2.addView(btn("Abrir ROM", new View.OnClickListener() { public void onClick(View v) { pickFile(REQ_ROM); } }), new LinearLayout.LayoutParams(0, -2, 1f));
+        top2.addView(btn("Niveles", new View.OnClickListener() { public void onClick(View v) { levelList(); } }), new LinearLayout.LayoutParams(0, -2, 0.8f));
         top2.addView(btn("Guardar todo en carpeta", new View.OnClickListener() { public void onClick(View v) {
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE);
         } }), new LinearLayout.LayoutParams(0, -2, 1.4f));
@@ -406,6 +407,7 @@ public class LevelActivity extends Activity {
         rom = readAll(u);
         romName = displayName(u);
         hits.clear();
+        levels = null; layoutHits = null;
         toast("Buscando bloques comprimidos en " + romName + "…");
         final byte[] r = rom;
         new Thread(new Runnable() { public void run() {
@@ -425,9 +427,78 @@ public class LevelActivity extends Activity {
         } }).start();
     }
 
+    java.util.List<RomLevels.Level> levels;
+
+    /** Detecta (una vez) las tablas de punteros de niveles de la ROM y muestra la lista. */
+    void levelList() {
+        if (rom == null) { toast("Primero abrí una ROM"); return; }
+        if (levels != null) { showLevels(); return; }
+        status.setText("Buscando niveles en la ROM…");
+        final byte[] r = rom;
+        new Thread(new Runnable() { public void run() {
+            final java.util.List<RomLevels.Level> l = RomLevels.find(r, null);
+            runOnUiThread(new Runnable() { public void run() { if (r != rom) return; levels = l; updateStatus(); showLevels(); } });
+        } }).start();
+    }
+
+    void showLevels() {
+        if (levels.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("Niveles").setMessage("No encontré tablas de niveles reconocibles en esta ROM. Podés elegir cada cosa a mano en las ranuras (Desde la ROM: elegir de la lista).").setPositiveButton("OK", null).show();
+            return;
+        }
+        String[] items = new String[levels.size()];
+        for (int i = 0; i < items.length; i++) items[i] = "Nivel " + (i + 1) + ": " + levels.get(i).text();
+        new AlertDialog.Builder(this).setTitle(levels.size() + " niveles detectados").setItems(items, new android.content.DialogInterface.OnClickListener() {
+            public void onClick(android.content.DialogInterface d, int w) { loadLevel(levels.get(w)); } }).setNegativeButton("Cancelar", null).show();
+    }
+
+    private void loadRef(int slot, RomLevels.Ref r) {
+        if (r == null) return;
+        byte[] slice = java.util.Arrays.copyOfRange(rom, r.off, Math.min(rom.length, r.off + r.comp + 16));
+        fmtSp[slot].setSelection(r.fmt);
+        nextRom = new int[] {r.off, r.comp};
+        try { load(slot, null, slice, String.format("rom_%06X%s", r.off, GfxCodec.extFor(r.fmt))); }
+        catch (Exception e) { toast("Error: " + e.getMessage()); }
+    }
+
+    void loadLevel(RomLevels.Level l) {
+        loadRef(TILES, l.tiles);
+        loadRef(BLOCKS, l.blocks);
+        loadRef(CHUNKS, l.chunks);
+        toast("Nivel cargado. Falta el layout: tocá «Layout» y elegí «detectar layouts».");
+    }
+
+    java.util.List<RomLevels.LayoutHit> layoutHits;
+
+    void layoutList(final int s) {
+        if (layoutHits == null) layoutHits = RomLevels.findLayouts(rom, hits);
+        if (layoutHits.isEmpty()) { toast("No encontré layouts reconocibles; probá por posición"); return; }
+        final java.util.List<RomLevels.LayoutHit> l = layoutHits;
+        String[] items = new String[l.size()];
+        for (int i = 0; i < items.length; i++) { RomLevels.LayoutHit h = l.get(i); items[i] = String.format("$%06X  %s  %d×%d%s", h.off, h.kind, h.w, h.h, h.compressed ? "  (Kosinski)" : ""); }
+        new AlertDialog.Builder(this).setTitle(l.size() + " layouts posibles").setItems(items, new android.content.DialogInterface.OnClickListener() {
+            public void onClick(android.content.DialogInterface d, int w) {
+                RomLevels.LayoutHit h = l.get(w);
+                try {
+                    int len = h.compressed ? h.comp + 16 : h.kind.equals("S3K") ? 0x4000 : 2 + h.w * h.h;
+                    byte[] slice = java.util.Arrays.copyOfRange(rom, h.off, Math.min(rom.length, h.off + len));
+                    fmtSp[s].setSelection(h.compressed ? h.fmt : GfxCodec.RAW);
+                    nextRom = new int[] {h.off, slice.length};
+                    load(s, null, slice, String.format("rom_%06X", h.off));
+                } catch (Exception e) { toast("Error: " + e.getMessage()); }
+            } }).setNegativeButton("Cancelar", null).show();
+    }
+
     /** Si hay ROM abierta pregunta de dónde cargar; si no, abre el selector de archivos como siempre. */
     void chooseSource(final int s, final boolean add) {
         if (rom == null) { pickFile((add ? REQ_ADD : REQ_OPEN) + s); return; }
+        if (s == LAYFG || s == LAYBG) {
+            new AlertDialog.Builder(this).setTitle(SLOT[s]).setItems(new String[] {"Desde la ROM: detectar layouts", "Desde la ROM: por posición (hex)", "Desde un archivo"}, new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int w) {
+                    if (w == 0) layoutList(s); else if (w == 1) romOffset(s, add); else pickFile((add ? REQ_ADD : REQ_OPEN) + s);
+                } }).show();
+            return;
+        }
         boolean packed = isSeg(s);
         String[] opts = packed
             ? new String[] {"Desde la ROM: elegir de la lista", "Desde la ROM: por posición (hex)", "Desde un archivo"}

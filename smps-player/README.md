@@ -230,3 +230,12 @@ Tras *Abrir ROM*, el botón **Niveles** busca tablas de punteros a datos comprim
 ### Convertidor C → ASM (sintaxis AS)
 
 Botón **Convertidor C → ASM (AS)**: abrís el `.s` que genera `m68k-elf-gcc -S` y lo convierte a la sintaxis de AS (la de los disasm de Sonic): registros sin `%`, `jXX`→`bXX`, `dc.b/dc.w/dc.l`, `align`, secciones ordenadas (.text, .rodata, .data, .bss), etiquetas `.L3`→`_L3`, pc-relativo y MIT (`a0@+`). Lista los símbolos externos (libgcc/SGDK). Verificado ensamblando la salida con `asl` en tres niveles de optimización (-O0/-O2/-Os). Los `.s` se generan con el toolchain de `smps-player-toolchain.yml` (todavía no integrado en la app).
+
+### Compilar C con SGDK en el teléfono
+
+Botón **Compilar C (SGDK) → ROM / ASM**. El workflow `smps-player-toolchain` compila `m68k-elf-gcc` 13.2 + binutils 2.42 (68000) para Android armv7 y la librería `libmd.a` de SGDK; el workflow del APK lo mete como asset (`m68k-sgdk.zip`, ~28 MB). La primera vez la app lo descomprime en su carpeta y corre gcc/ld directamente.
+
+- **Carpeta → ROM**: elegís la carpeta del proyecto (`.c`, `.h`, `.s`, recursivo); compila, enlaza con `md.ld` + `libmd.a`, aplica el equivalente de `sizebnd` (relleno a 128 KB + checksum) y guarda el `.bin`.
+- **Carpeta → ASM (AS)**: `gcc -S` + conversor GnuToAs.
+- **Ejemplo hola mundo**: el sample de SGDK.
+- Limitaciones: sin recursos `.res` (rescomp es Java), sin Z80 propio (`.s80`), sin LTO. En Android 10+ ejecutar binarios de la carpeta de la app puede estar bloqueado; en Android 7 funciona.

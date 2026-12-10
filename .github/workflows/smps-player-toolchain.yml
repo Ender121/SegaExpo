@@ -46,7 +46,7 @@ jobs:
           export PATH=$HOME/native/bin:$TC:$PATH
           export CC=$TC/${HOSTTRIPLE}${API}-clang CXX=$TC/${HOSTTRIPLE}${API}-clang++ AR=$TC/llvm-ar RANLIB=$TC/llvm-ranlib STRIP=$TC/llvm-strip
           export CC_FOR_BUILD=gcc CXX_FOR_BUILD=g++
-          export CFLAGS='-O2 -fPIE' CXXFLAGS='-O2 -fPIE' LDFLAGS='-pie'
+          export CFLAGS='-O2 -fPIE' CXXFLAGS='-O2 -fPIE' LDFLAGS='-pie -static-libstdc++'
           OUT=$HOME/out/m68k-elf; mkdir -p $OUT/lib/gcc
           cd ~/w && mkdir -p ab ag
           cd ab
@@ -85,6 +85,7 @@ jobs:
           set -eu; cd ~/out
           find . -name '*.la' -delete; rm -rf m68k-elf/share/man m68k-elf/share/info
           file m68k-elf/bin/m68k-elf-ld m68k-elf/libexec/gcc/m68k-elf/*/cc1 || true
+          for f in m68k-elf/bin/m68k-elf-gcc m68k-elf/libexec/gcc/m68k-elf/*/cc1 m68k-elf/bin/m68k-elf-ld; do echo "== $f"; $ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf -d $f | grep -E 'NEEDED|FLAGS'; done
           rm -f m68k-sgdk-android-armv7.zip
           zip -qr -9 m68k-sgdk-android-armv7.zip m68k-elf sgdk && ls -lh m68k-sgdk-android-armv7.zip
       - uses: actions/upload-artifact@v4

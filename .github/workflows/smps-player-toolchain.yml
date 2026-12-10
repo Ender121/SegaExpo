@@ -46,6 +46,7 @@ jobs:
           export PATH=$HOME/native/bin:$TC:$PATH
           export CC=$TC/${HOSTTRIPLE}${API}-clang CXX=$TC/${HOSTTRIPLE}${API}-clang++ AR=$TC/llvm-ar RANLIB=$TC/llvm-ranlib STRIP=$TC/llvm-strip
           export CC_FOR_BUILD=gcc CXX_FOR_BUILD=g++
+          export CFLAGS='-O2 -fPIE' CXXFLAGS='-O2 -fPIE' LDFLAGS='-pie'
           OUT=$HOME/out/m68k-elf; mkdir -p $OUT/lib/gcc
           cd ~/w && mkdir -p ab ag
           cd ab
@@ -57,7 +58,8 @@ jobs:
           make -j$(nproc) all-gcc
           make install-gcc
           cp -r $HOME/native/lib/gcc/$TARGET $OUT/lib/gcc/
-          ls -R $OUT | head -60
+          for f in $(find $OUT -type f -perm -u+x); do file $f | grep -q 'ELF 32-bit' && $STRIP $f || true; done
+          ls -R $OUT | head -40
       - name: Empaquetar
         run: |
           set -eu; cd ~/out && find . -name '*.la' -delete && rm -rf m68k-elf/share/man m68k-elf/share/info

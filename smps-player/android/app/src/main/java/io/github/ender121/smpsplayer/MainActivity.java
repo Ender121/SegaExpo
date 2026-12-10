@@ -191,33 +191,15 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(lvl);
-        Button a2c = new Button(this);
-        a2c.setText("Convertidor ASM → C (SGDK)");
-        a2c.setOnClickListener(new View.OnClickListener() {
+                                Button conv = new Button(this);
+        conv.setText("Convertidores");
+        conv.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 pauseAudio();
-                startActivity(new Intent(MainActivity.this, AsmToCActivity.class));
+                startActivity(new Intent(MainActivity.this, ConvertersActivity.class));
             }
         });
-        root.addView(a2c);
-        Button g2a = new Button(this);
-        g2a.setText("Convertidor C → ASM (AS)");
-        g2a.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                pauseAudio();
-                startActivity(new Intent(MainActivity.this, GnuToAsActivity.class));
-            }
-        });
-        root.addView(g2a);
-        Button cmp = new Button(this);
-        cmp.setText("Compilar C (SGDK) → ROM / ASM");
-        cmp.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                pauseAudio();
-                startActivity(new Intent(MainActivity.this, CompileActivity.class));
-            }
-        });
-        root.addView(cmp);
+        root.addView(conv);
         Button palBtn = new Button(this);
         palBtn.setText("Editor de paletas");
         palBtn.setOnClickListener(new View.OnClickListener() {

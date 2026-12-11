@@ -207,7 +207,7 @@ public class LevelActivity extends Activity {
             case S1:  return new int[] {N, E, K, R, R, R, R, R};
             case S2:  return new int[] {N, K, K, K, R, R, R, R};
             case SCD: return new int[] {N, N, R, R, R, R, R, R};     // Sonic CD: baldosas y bloques Nemesis, chunks sin comprimir
-            case KC:  return new int[] {R, R, R, R, R, R, R, R};     // Chaotix: formato de datos sin confirmar -> elegí la compresión a mano
+            case KC:  return new int[] {N, E, E, E, E, R, R, R};     // Chaotix: baldosas Nemesis; bloques, chunks y layouts Enigma (según el desensamblado de sonicretro/chaotix)
             default:  return new int[] {M, K, K, R, R, R, R, R};
         }
     }
@@ -282,7 +282,7 @@ public class LevelActivity extends Activity {
     // ---------- carga ----------
     void load(int s, Uri u, byte[] f, String name) throws Exception {
         int want = fmtSp[s].getSelectedItemPosition();
-        boolean packed = s == TILES || s == BLOCKS || s == CHUNKS || s == LAYFG && lv.game == LevelData.Game.S2 || s == LAYFG && lv.game == LevelData.Game.S3K;
+        boolean packed = s == TILES || s == BLOCKS || s == CHUNKS || s == LAYFG && lv.game == LevelData.Game.S2 || (s == LAYFG || s == LAYBG) && lv.game == LevelData.Game.KC || s == LAYFG && lv.game == LevelData.Game.S3K;
         GfxCodec.R r = packed ? GfxCodec.open(f, name, want) : null;
         byte[] d = r != null ? r.data : f;
         if (r != null && want != GfxCodec.RAW && r.fmt == GfxCodec.RAW) {
@@ -292,7 +292,9 @@ public class LevelActivity extends Activity {
         if (isSeg(s)) { placeSeg(s, u, name, d, 0, true); return; }
         switch (s) {
             case LAYFG:
-                if (lv.sepLayout()) {
+                if (lv.game == LevelData.Game.KC) {
+                    loadKcLayout(false, d);
+                } else if (lv.sepLayout()) {
                     int[] wh = new int[2]; byte[][] pl = new byte[1][];
                     if (!LevelData.parseLayoutS1(d, wh, pl)) throw new Exception("layout no válido");
                     lv.fgW = wh[0]; lv.fgH = wh[1]; lv.fg = pl[0];
@@ -300,6 +302,7 @@ public class LevelActivity extends Activity {
                 else if (!lv.parseLayoutS3K(d)) throw new Exception("layout S3K no válido");
                 break;
             case LAYBG: {
+                if (lv.game == LevelData.Game.KC) { loadKcLayout(true, d); break; }
                 int[] wh = new int[2]; byte[][] pl = new byte[1][];
                 if (!LevelData.parseLayoutS1(d, wh, pl)) throw new Exception("layout S1 no válido");
                 lv.bgW = wh[0]; lv.bgH = wh[1]; lv.bg = pl[0];
@@ -314,6 +317,31 @@ public class LevelActivity extends Activity {
         openBtn[s].setText(SLOT[s] + ": " + name);
         onDataChanged(s);
         Toast.makeText(this, name + " cargado", Toast.LENGTH_SHORT).show();
+    }
+
+    /** Chaotix: el layout no tiene cabecera (el ancho está en la tabla de límites del nivel); se adivina y se puede cambiar. */
+    void loadKcLayout(final boolean bg, byte[] d) {
+        final byte[] raw = d.clone();
+        int w = LevelData.guessRawWidth(raw.length);
+        int[] wh = new int[2]; byte[][] pl = new byte[1][];
+        LevelData.parseLayoutRaw(raw, w, wh, pl);
+        if (bg) { lv.bgW = wh[0]; lv.bgH = wh[1]; lv.bg = pl[0]; } else { lv.fgW = wh[0]; lv.fgH = wh[1]; lv.fg = pl[0]; }
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        et.setText(String.valueOf(w));
+        new AlertDialog.Builder(this).setTitle("Ancho del layout (chunks de 128 px)")
+            .setMessage(raw.length + " bytes. El ancho real es el byte de la tabla de límites del nivel (p. ej. 64 para FG y 4 para BG en Botanic Base).")
+            .setView(et)
+            .setPositiveButton("OK", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface di, int which) {
+                try {
+                    int nw = Math.max(1, Math.min(256, Integer.parseInt(et.getText().toString().trim())));
+                    int[] a = new int[2]; byte[][] b = new byte[1][];
+                    LevelData.parseLayoutRaw(raw, nw, a, b);
+                    if (bg) { lv.bgW = a[0]; lv.bgH = a[1]; lv.bg = b[0]; } else { lv.fgW = a[0]; lv.fgH = a[1]; lv.fg = b[0]; }
+                    view.invalidateAll(); view.fit(); updateStatus();
+                } catch (Exception e) { Toast.makeText(LevelActivity.this, "Ancho no válido", Toast.LENGTH_SHORT).show(); }
+            } })
+            .setNegativeButton("Dejar", null).show();
     }
 
     /** Descomprime un archivo de ranura segmentada con el formato elegido (si no coincide, lo abre crudo). */
@@ -379,9 +407,12 @@ public class LevelActivity extends Activity {
             case BLOCKS: return GfxCodec.encode(fmt, LevelData.bytes(lv.blocks));
             case CHUNKS: return GfxCodec.encode(fmt, LevelData.bytes(lv.chunks));
             case LAYFG:
+                if (lv.game == LevelData.Game.KC) return GfxCodec.encode(fmt, java.util.Arrays.copyOf(lv.fg, lv.fgW * lv.fgH));
                 if (lv.sepLayout()) return LevelData.encodeLayoutS1(lv.fgW, lv.fgH, lv.fg);
                 return GfxCodec.encode(fmt, lv.game == LevelData.Game.S2 ? lv.encodeLayoutS2() : lv.encodeLayoutS3K());
-            case LAYBG: return LevelData.encodeLayoutS1(lv.bgW, lv.bgH, lv.bg);
+            case LAYBG:
+                if (lv.game == LevelData.Game.KC) return GfxCodec.encode(fmt, java.util.Arrays.copyOf(lv.bg, lv.bgW * lv.bgH));
+                return LevelData.encodeLayoutS1(lv.bgW, lv.bgH, lv.bg);
             case OBJS: return lv.encodeObjects();
             case RINGS: return lv.encodeRings();
         }

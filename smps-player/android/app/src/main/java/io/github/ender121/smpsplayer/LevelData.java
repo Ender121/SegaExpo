@@ -82,6 +82,20 @@ final class LevelData {
         return o;
     }
 
+    /** Chaotix: plano sin cabecera, 1 byte por chunk, filas de w bytes. */
+    static void parseLayoutRaw(byte[] f, int w, int[] wh, byte[][] data) {
+        int h = Math.max(1, (f.length + w - 1) / w);
+        wh[0] = w; wh[1] = h;
+        data[0] = java.util.Arrays.copyOf(f, w * h);
+    }
+
+    /** Ancho más probable de un plano de Chaotix a partir de su tamaño. */
+    static int guessRawWidth(int len) {
+        int[] c = {64, 128, 32, 16, 8, 4, 2, 256};
+        for (int w : c) if (len % w == 0 && len / w <= 64) return w;
+        return 64;
+    }
+
     /** Lee un plano de S1. out[0]=ancho, out[1]=alto; datos en out2. */
     static boolean parseLayoutS1(byte[] f, int[] wh, byte[][] data) {
         if (f.length < 3) return false;

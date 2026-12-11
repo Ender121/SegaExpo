@@ -311,7 +311,7 @@ public class LevelActivity extends Activity {
             }
             case OBJS: lv.parseObjects(d); break;
             case RINGS: lv.parseRings(d); break;
-            case PAL: rn.loadPalette(d, 0); break;
+            case PAL: loadPalFile(d, name); break;
         }
         uris[s] = u; names[s] = name; loaded[s] = true; dirty[s] = false;
         if (nextRom != null) { romOffSlot[s] = nextRom[0]; romLenSlot[s] = nextRom[1]; nextRom = null; } else romOffSlot[s] = -1;
@@ -464,6 +464,50 @@ public class LevelActivity extends Activity {
     java.util.List<RomLevels.Level> levels;
 
     java.util.List<RomPalettes.Pal> romPals;
+
+    /** Carga un archivo de paleta del disassembly: 128 bytes = 4 líneas, 96 bytes = líneas 1-3 (paleta de zona de S1/S2); el resto (una línea suelta, cuadros de ciclo…) pregunta el destino. */
+    void loadPalFile(final byte[] d, String name) {
+        final String ln = name == null ? "" : name.toLowerCase();
+        final boolean cyc = ln.contains("cyc") || ln.contains("cycle") || ln.contains("ciclo");
+        if (!cyc && d.length == 128) { palPut(d, 0, d.length / 2, 0); return; }
+        if (!cyc && d.length == 96) { palPut(d, 0, 48, 16); return; }
+        int dest = ln.contains("sonic") || ln.contains("tails") || ln.contains("knuckles") ? 0 : 16;
+        int per = d.length / 2;
+        if (cyc) {
+            per = 4;
+            dest = ln.contains("ghz") ? 40 : ln.contains("syz") ? 55 : (ln.contains("lz") || ln.contains("slz")) ? 43 : 40;
+            if (ln.contains("slz")) per = 3;
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(24, 8, 24, 0);
+        final android.widget.EditText ePer = new android.widget.EditText(this), eFr = new android.widget.EditText(this), eDst = new android.widget.EditText(this);
+        for (android.widget.EditText e : new android.widget.EditText[] {ePer, eFr, eDst}) e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        ePer.setText(String.valueOf(per)); eFr.setText("1"); eDst.setText(String.valueOf(dest));
+        TextView t1 = new TextView(this); t1.setText("Colores por cuadro (" + d.length / 2 + " colores en el archivo)");
+        TextView t2 = new TextView(this); t2.setText("Cuadro a usar (1 = el primero)");
+        TextView t3 = new TextView(this); t3.setText("Color de destino 0-63 (línea×16 + posición; línea 1 = 16, línea 2 = 32)");
+        box.addView(t1); box.addView(ePer); box.addView(t2); box.addView(eFr); box.addView(t3); box.addView(eDst);
+        new AlertDialog.Builder(this).setTitle(cyc ? "Paleta de ciclo: " + name : "Paleta: " + name).setView(box)
+            .setPositiveButton("Aplicar", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface di, int which) {
+                try {
+                    int pc = Math.max(1, Integer.parseInt(ePer.getText().toString().trim()));
+                    int fr = Math.max(1, Integer.parseInt(eFr.getText().toString().trim()));
+                    int ds = Math.max(0, Math.min(63, Integer.parseInt(eDst.getText().toString().trim())));
+                    palPut(d, (fr - 1) * pc, pc, ds);
+                } catch (Exception e) { toast("Valores no válidos"); }
+            } }).setNegativeButton("Cancelar", null).show();
+    }
+
+    /** Copia 'count' colores del archivo (desde el color 'from') a la CRAM del editor a partir del color 'dest'. */
+    void palPut(byte[] d, int from, int count, int dest) {
+        for (int c = 0; c < count && dest + c < 64 && (from + c) * 2 + 1 < d.length; c++) {
+            int w = ((d[(from + c) * 2] & 255) << 8) | (d[(from + c) * 2 + 1] & 255);
+            rn.pal[(dest + c) / 16][(dest + c) % 16] = LevelRenderer.cram(w);
+        }
+        view.invalidateAll();
+        rebuildStrip();
+    }
 
     /** Aplica una paleta de la ROM en su posición de CRAM sin tocar el resto. */
     void applyPal(RomPalettes.Pal p) {

@@ -13,13 +13,16 @@ import java.util.List;
  *  - objetos: 6 bytes (x, y+flips, id+bit de respawn, subtipo); anillos: 4 bytes
  */
 final class LevelData {
-    enum Game { S1, S2, S3K }
+    enum Game { S1, S2, S3K, SCD, KC }
 
     static final class Obj {
         int x, y, id, sub;
         int bit12;                // bit 0x1000 del valor Y, se conserva tal cual
         boolean xflip, yflip, respawn;
-        Obj copy() { Obj o = new Obj(); o.x = x; o.y = y; o.id = id; o.sub = sub; o.bit12 = bit12; o.xflip = xflip; o.yflip = yflip; o.respawn = respawn; return o; }
+        int sub2;                                   // SCD / KC: segundo subtipo
+        boolean present = true, past = true, future = true;   // SCD: zonas de tiempo en las que aparece
+        Obj copy() { Obj o = new Obj(); o.x = x; o.y = y; o.id = id; o.sub = sub; o.bit12 = bit12; o.xflip = xflip; o.yflip = yflip; o.respawn = respawn;
+            o.sub2 = sub2; o.present = present; o.past = past; o.future = future; return o; }
     }
 
     static final class Ring { int x, y; }
@@ -34,15 +37,25 @@ final class LevelData {
 
     LevelData(Game g) { game = g; }
 
-    int chunkSide() { return game == Game.S1 ? 16 : 8; }          // en bloques de 16 px
+    /** Estilo Sonic 1: chunks 256x256, chunk 0 en blanco, flag de loop (S1 y Sonic CD). */
+    boolean s1() { return game == Game.S1 || game == Game.SCD; }
+    static boolean isS1(Game g) { return g == Game.S1 || g == Game.SCD; }
+    /** Layout FG y BG en archivos separados con cabecera [ancho-1, alto-1]. */
+    boolean sepLayout() { return s1() || game == Game.KC; }
+    /** Objetos de 8 bytes (Sonic CD y Chaotix). */
+    boolean obj8() { return game == Game.SCD || game == Game.KC; }
+    /** Sin archivo de anillos propio (S1 y SCD usan objetos; KC no tiene). */
+    boolean noRingFile() { return s1() || game == Game.KC; }
+
+    int chunkSide() { return s1() ? 16 : 8; }          // en bloques de 16 px
     int chunkPx() { return chunkSide() * 16; }
     int chunkWords() { int s = chunkSide(); return s * s; }
     int numBlocks() { return blocks.length / 4; }
     int numChunks() { return chunks.length / chunkWords(); }
 
     /** Máscaras de flip de la palabra de bloque dentro de un chunk (S1 usa otros bits que S2/S3K). */
-    int chunkFlipXMask() { return game == Game.S1 ? 0x800 : 0x400; }
-    int chunkFlipYMask() { return game == Game.S1 ? 0x1000 : 0x800; }
+    int chunkFlipXMask() { return s1() ? 0x800 : 0x400; }
+    int chunkFlipYMask() { return s1() ? 0x1000 : 0x800; }
 
     // ---------- palabras de 16 bits (big-endian) ----------
     static int[] words(byte[] b) {
@@ -143,14 +156,32 @@ final class LevelData {
     // ---------- objetos y anillos ----------
     void parseObjects(byte[] f) {
         objs.clear();
-        for (int p = 0; p + 6 <= f.length; p += 6) {
+        int step = obj8() ? 8 : 6;
+        for (int p = 0; p + step <= f.length; p += step) {
             int x = ((f[p] & 255) << 8) | (f[p + 1] & 255);
             if (x == 0xFFFF) break;
             int yw = ((f[p + 2] & 255) << 8) | (f[p + 3] & 255);
             Obj o = new Obj();
-            o.x = x; o.y = yw & 0xFFF; o.bit12 = yw & 0x1000;
+            o.x = x;
+            if (game == Game.KC) {
+                // Chaotix: X, Y (16 bits), 4*ID (palabra), [flags+subtipo2 (3 bits altos: sin comprobar Y, flip Y, flip X)] [subtipo]
+                o.y = yw;
+                o.id = (((f[p + 4] & 255) << 8) | (f[p + 5] & 255)) >> 2;
+                int v = ((f[p + 6] & 255) << 8) | (f[p + 7] & 255);
+                o.respawn = (v & 0x8000) != 0; o.yflip = (v & 0x4000) != 0; o.xflip = (v & 0x2000) != 0;
+                o.sub = v & 0xFF; o.sub2 = (v >> 8) & 0x1F;
+                objs.add(o);
+                continue;
+            }
+            o.y = yw & 0xFFF; o.bit12 = yw & 0x1000;
             int id = f[p + 4] & 255;
-            if (game != Game.S1) {         // S2 y S3K: flip X 0x2000, flip Y 0x4000, bit 15 = marca extra, id de 8 bits
+            if (game == Game.SCD) {          // SCD: flip X 0x4000, flip Y 0x8000, id 7 bits + recordar; Y de 12 bits
+                o.bit12 = 0;
+                o.xflip = (yw & 0x4000) != 0; o.yflip = (yw & 0x8000) != 0; o.respawn = (id & 0x80) != 0; o.id = id & 0x7F;
+                int t = f[p + 6] & 255;
+                o.present = (t & 0x40) != 0; o.past = (t & 0x20) != 0; o.future = (t & 0x80) != 0;
+                o.sub2 = f[p + 7] & 255;
+            } else if (game != Game.S1) {    // S2 y S3K: flip X 0x2000, flip Y 0x4000, bit 15 = marca extra, id de 8 bits
                 o.xflip = (yw & 0x2000) != 0; o.yflip = (yw & 0x4000) != 0; o.respawn = (yw & 0x8000) != 0; o.id = id;
             } else {                         // S1: flip X 0x4000, flip Y 0x8000, bit 7 del id = recordar estado
                 o.xflip = (yw & 0x4000) != 0; o.yflip = (yw & 0x8000) != 0; o.respawn = (id & 0x80) != 0; o.id = id & 0x7F;
@@ -163,8 +194,17 @@ final class LevelData {
     byte[] encodeObjects() {
         ByteArrayOutputStream o = new ByteArrayOutputStream();
         for (Obj ob : objs) {
+            if (game == Game.KC) {
+                int idw = (ob.id & 0xFF) << 2;
+                int v = (ob.sub & 0xFF) | ((ob.sub2 & 0x1F) << 8) | (ob.xflip ? 0x2000 : 0) | (ob.yflip ? 0x4000 : 0) | (ob.respawn ? 0x8000 : 0);
+                o.write(ob.x >> 8); o.write(ob.x); o.write(ob.y >> 8); o.write(ob.y);
+                o.write(idw >> 8); o.write(idw); o.write(v >> 8); o.write(v);
+                continue;
+            }
             int yw, idb;
-            if (game != Game.S1) {
+            if (game == Game.SCD) {
+                yw = (ob.y & 0xFFF) | (ob.xflip ? 0x4000 : 0) | (ob.yflip ? 0x8000 : 0); idb = (ob.id & 0x7F) | (ob.respawn ? 0x80 : 0);
+            } else if (game != Game.S1) {
                 yw = (ob.y & 0xFFF) | ob.bit12 | (ob.xflip ? 0x2000 : 0) | (ob.yflip ? 0x4000 : 0) | (ob.respawn ? 0x8000 : 0); idb = ob.id & 255;
             } else {
                 yw = (ob.y & 0xFFF) | ob.bit12 | (ob.xflip ? 0x4000 : 0) | (ob.yflip ? 0x8000 : 0); idb = (ob.id & 0x7F) | (ob.respawn ? 0x80 : 0);
@@ -173,9 +213,12 @@ final class LevelData {
             o.write(yw >> 8); o.write(yw);
             o.write(idb);
             o.write(ob.sub);
+            if (game == Game.SCD) { o.write((ob.present ? 0x40 : 0) | (ob.past ? 0x20 : 0) | (ob.future ? 0x80 : 0)); o.write(ob.sub2); }
         }
-        // S2 no lleva terminador en el .bin (lo añade el .asm); S1 y S3K sí: FFFF 0000 0000.
-        if (game != Game.S2) { o.write(0xFF); o.write(0xFF); o.write(0); o.write(0); o.write(0); o.write(0); }
+        // S2 no lleva terminador en el .bin (lo añade el .asm); S1 y S3K: FFFF 0000 0000; SCD: 8 bytes FF; KC: FFFF + ceros.
+        if (game == Game.SCD) { for (int i = 0; i < 8; i++) o.write(0xFF); }
+        else if (game == Game.KC) { o.write(0xFF); o.write(0xFF); for (int i = 0; i < 6; i++) o.write(0); }
+        else if (game != Game.S2) { o.write(0xFF); o.write(0xFF); o.write(0); o.write(0); o.write(0); o.write(0); }
         return o.toByteArray();
     }
 

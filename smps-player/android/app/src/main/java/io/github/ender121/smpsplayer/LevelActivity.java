@@ -30,7 +30,7 @@ public class LevelActivity extends Activity {
     static final int TILES = 0, BLOCKS = 1, CHUNKS = 2, LAYFG = 3, LAYBG = 4, OBJS = 5, RINGS = 6, PAL = 7, NSLOT = 8;
     static final String[] SLOT = {"Baldosas", "Bloques 16×16", "Chunks", "Layout", "Layout BG", "Objetos", "Anillos", "Paleta"};
     static final int REQ_OPEN = 100, REQ_SAVE = 200, REQ_ADD = 300;
-    static final String[] GAMES = {"Sonic 1", "Sonic 2", "Sonic 3 & Knuckles"};
+    static final String[] GAMES = {"Sonic 1", "Sonic 2", "Sonic 3 & Knuckles", "Sonic CD (Mega CD)", "Knuckles' Chaotix (experimental)"};
 
     LevelData lv = new LevelData(LevelData.Game.S2);
     LevelRenderer rn = new LevelRenderer(lv);
@@ -193,8 +193,8 @@ public class LevelActivity extends Activity {
         int[] def = defaults(g);
         for (int s = 0; s < NSLOT; s++) {
             fmtSp[s].setSelection(def[s]);
-            openBtn[s].setText(SLOT[s] + (g == LevelData.Game.S1 && s == LAYFG ? " FG" : ""));
-            rows[s].setVisibility(s == LAYBG && g != LevelData.Game.S1 || s == RINGS && g == LevelData.Game.S1 ? View.GONE : View.VISIBLE);
+            openBtn[s].setText(SLOT[s] + (lv.sepLayout() && s == LAYFG ? " FG" : ""));
+            rows[s].setVisibility(s == LAYBG && !lv.sepLayout() || s == RINGS && lv.noRingFile() ? View.GONE : View.VISIBLE);
         }
         view.invalidateAll();
         rebuildStrip();
@@ -206,6 +206,8 @@ public class LevelActivity extends Activity {
         switch (g) {
             case S1:  return new int[] {N, E, K, R, R, R, R, R};
             case S2:  return new int[] {N, K, K, K, R, R, R, R};
+            case SCD: return new int[] {N, N, R, R, R, R, R, R};     // Sonic CD: baldosas y bloques Nemesis, chunks sin comprimir
+            case KC:  return new int[] {R, R, R, R, R, R, R, R};     // Chaotix: formato de datos sin confirmar -> elegí la compresión a mano
             default:  return new int[] {M, K, K, R, R, R, R, R};
         }
     }
@@ -290,9 +292,9 @@ public class LevelActivity extends Activity {
         if (isSeg(s)) { placeSeg(s, u, name, d, 0, true); return; }
         switch (s) {
             case LAYFG:
-                if (lv.game == LevelData.Game.S1) {
+                if (lv.sepLayout()) {
                     int[] wh = new int[2]; byte[][] pl = new byte[1][];
-                    if (!LevelData.parseLayoutS1(d, wh, pl)) throw new Exception("layout S1 no válido");
+                    if (!LevelData.parseLayoutS1(d, wh, pl)) throw new Exception("layout no válido");
                     lv.fgW = wh[0]; lv.fgH = wh[1]; lv.fg = pl[0];
                 } else if (lv.game == LevelData.Game.S2) { if (!lv.parseLayoutS2(d)) throw new Exception("layout S2 no válido"); }
                 else if (!lv.parseLayoutS3K(d)) throw new Exception("layout S3K no válido");
@@ -377,7 +379,7 @@ public class LevelActivity extends Activity {
             case BLOCKS: return GfxCodec.encode(fmt, LevelData.bytes(lv.blocks));
             case CHUNKS: return GfxCodec.encode(fmt, LevelData.bytes(lv.chunks));
             case LAYFG:
-                if (lv.game == LevelData.Game.S1) return LevelData.encodeLayoutS1(lv.fgW, lv.fgH, lv.fg);
+                if (lv.sepLayout()) return LevelData.encodeLayoutS1(lv.fgW, lv.fgH, lv.fg);
                 return GfxCodec.encode(fmt, lv.game == LevelData.Game.S2 ? lv.encodeLayoutS2() : lv.encodeLayoutS3K());
             case LAYBG: return LevelData.encodeLayoutS1(lv.bgW, lv.bgH, lv.bg);
             case OBJS: return lv.encodeObjects();
@@ -709,7 +711,7 @@ public class LevelActivity extends Activity {
     void rebuildStrip() {
         strip.removeAllViews();
         if (lv.numChunks() == 0) return;
-        boolean s1 = lv.game == LevelData.Game.S1;
+        boolean s1 = lv.s1();
         int n = lv.numChunks() + (s1 ? 1 : 0);
         for (int k = 0; k < n; k++) strip.addView(stripItem(k, s1));
     }
@@ -735,15 +737,15 @@ public class LevelActivity extends Activity {
         byte[] d = view.data();
         int w = view.pw(), i = cy * w + cx;
         if (tool == LevelView.LOOP) {
-            if (lv.game != LevelData.Game.S1) { toast("El flag de loop solo existe en Sonic 1"); return; }
+            if (!lv.s1()) { toast("El flag de loop solo existe en Sonic 1"); return; }
             d[i] = (byte) (d[i] ^ 0x80); dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate();
         } else if (tool == LevelView.ERASE) {
             if (d[i] != 0) { d[i] = 0; dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate(); }
         } else if (tool == LevelView.PAINT) {
-            int nv = lv.game == LevelData.Game.S1 ? (selValue & 0x7F) | (d[i] & 0x80) : selValue & 0xFF;
+            int nv = lv.s1() ? (selValue & 0x7F) | (d[i] & 0x80) : selValue & 0xFF;
             if ((d[i] & 255) != nv) { d[i] = (byte) nv; dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate(); }
         } else if (tool == LevelView.PICK) {
-            select(lv.game == LevelData.Game.S1 ? d[i] & 0x7F : d[i] & 0xFF);
+            select(lv.s1() ? d[i] & 0x7F : d[i] & 0xFF);
         }
         updateStatus();
     }
@@ -780,7 +782,7 @@ public class LevelActivity extends Activity {
         System.arraycopy(lv.chunks, (c + 1) * n, nc, c * n, nc.length - c * n);
         lv.chunks = nc;
         for (Seg g : segs.get(CHUNKS)) { if (g.off > c) g.off--; else if (c < g.off + g.len) g.len--; }
-        boolean s1 = lv.game == LevelData.Game.S1;
+        boolean s1 = lv.s1();
         for (byte[] pl : new byte[][] { lv.fg, lv.bg })
             for (int i = 0; i < pl.length; i++) {
                 int b = pl[i] & 255, flag = s1 ? b & 0x80 : 0, v = s1 ? b & 0x7F : b;
@@ -799,13 +801,13 @@ public class LevelActivity extends Activity {
         int n = lv.chunkWords();
         int c = view.chunkOf(selValue);
         if (c < 0 || c >= lv.numChunks()) { toast("Elegí un chunk"); return; }
-        int maxc = lv.game == LevelData.Game.S1 ? 0x7F : 0x100;
+        int maxc = lv.s1() ? 0x7F : 0x100;
         if (lv.numChunks() >= maxc) { toast("Ya hay el máximo de chunks (" + maxc + ")"); return; }
         int[] nc = java.util.Arrays.copyOf(lv.chunks, lv.chunks.length + n);
         System.arraycopy(lv.chunks, c * n, nc, lv.chunks.length, n);
         lv.chunks = nc;
         edited(CHUNKS);
-        select(lv.numChunks() - 1 + (lv.game == LevelData.Game.S1 ? 1 : 0));
+        select(lv.numChunks() - 1 + (lv.s1() ? 1 : 0));
         toast("Chunk duplicado: " + (lv.numChunks() - 1));
     }
 
@@ -870,20 +872,29 @@ public class LevelActivity extends Activity {
         final android.widget.EditText ei = isObj ? field(box, "ID (hex)", Integer.toHexString(o.id)) : null;
         final android.widget.EditText es = isObj ? field(box, "Subtipo (hex)", Integer.toHexString(o.sub)) : null;
         final android.widget.CheckBox cx = new android.widget.CheckBox(this), cy = new android.widget.CheckBox(this), cr = new android.widget.CheckBox(this);
+        final android.widget.EditText es2 = isObj && lv.obj8() ? field(box, "Subtipo 2 (hex)", Integer.toHexString(o.sub2)) : null;
+        final android.widget.CheckBox tp = new android.widget.CheckBox(this), tpa = new android.widget.CheckBox(this), tf = new android.widget.CheckBox(this);
         if (isObj) {
-            cx.setText("Flip X"); cy.setText("Flip Y"); cr.setText("Recordar (respawn)");
+            cx.setText("Flip X"); cy.setText("Flip Y"); cr.setText(lv.game == LevelData.Game.KC ? "Ignorar Y al cargar" : "Recordar (respawn)");
             cx.setChecked(o.xflip); cy.setChecked(o.yflip); cr.setChecked(o.respawn);
             box.addView(cx); box.addView(cy); box.addView(cr);
+            if (lv.game == LevelData.Game.SCD) {
+                tp.setText("Aparece en Presente"); tpa.setText("Aparece en Pasado"); tf.setText("Aparece en Futuro");
+                tp.setChecked(o.present); tpa.setChecked(o.past); tf.setChecked(o.future);
+                box.addView(tp); box.addView(tpa); box.addView(tf);
+            }
         }
         new AlertDialog.Builder(this).setTitle(isObj ? "Objeto" : "Anillo").setView(box)
             .setPositiveButton("Aceptar", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
                 try {
                     int x = Integer.parseInt(ex.getText().toString().trim()), y = Integer.parseInt(ey.getText().toString().trim());
                     if (isObj) {
-                        o.x = x & 0xFFFF; o.y = y & 0xFFF;
+                        o.x = x & 0xFFFF; o.y = lv.game == LevelData.Game.KC ? y & 0xFFFF : y & 0xFFF;
                         o.id = Integer.parseInt(ei.getText().toString().trim(), 16) & 0xFF;
                         o.sub = Integer.parseInt(es.getText().toString().trim(), 16) & 0xFF;
                         o.xflip = cx.isChecked(); o.yflip = cy.isChecked(); o.respawn = cr.isChecked();
+                        if (es2 != null) o.sub2 = Integer.parseInt(es2.getText().toString().trim(), 16) & 0xFF;
+                        if (lv.game == LevelData.Game.SCD) { o.present = tp.isChecked(); o.past = tpa.isChecked(); o.future = tf.isChecked(); }
                         newId = o.id; newSub = o.sub; dirty[OBJS] = true;
                     } else { r.x = x & 0xFFFF; r.y = y & 0xFFF; dirty[RINGS] = true; }
                     view.invalidate();

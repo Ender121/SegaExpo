@@ -243,3 +243,10 @@ Botón **Compilar C (SGDK) → ROM / ASM**. El workflow `smps-player-toolchain` 
 ### Editor de paletas
 
 Botón **Editor de paletas**: 4 líneas x 16 colores de Mega Drive (9 bits, 3 por canal). Tocás un color y lo ajustás con sliders R/G/B o escribiendo el hex 0BGR. Abre `.bin` crudo (big-endian) o texto `.asm`/`.c` con `$XXXX`/`0xXXXX`; guarda `.bin`; exporta a `dc.w` o a C de SGDK (`PAL_setPalette`). Incluye degradé entre dos colores, copiar/pegar color y línea, invertir, aclarar/oscurecer, fundido a negro, grises y deshacer.
+
+## Niveles de Sonic CD y Knuckles' Chaotix
+
+El editor de niveles tiene dos juegos más en el selector:
+
+- **Sonic CD (Mega CD)**: baldosas y bloques en Nemesis, chunks 256x256 sin comprimir (como Sonic 1, con el chunk 0 en blanco), layouts FG/BG con cabecera `[ancho-1, alto-1]` y flag de loop. Los objetos son de 8 bytes (flip X/Y, "recordar", subtipo, subtipo 2 y las zonas de tiempo Presente/Pasado/Futuro); los anillos son objetos normales (ID 0x10), así que no hay archivo de anillos. Basado en el código de SonLVL.
+- **Knuckles' Chaotix (experimental)**: solo el formato de objetos (8 bytes: X, Y de 16 bits, ID×4, subtipo + subtipo 2 + flags) está confirmado. Los formatos de baldosas/bloques/chunks/layout no están verificados: se abren como crudo con chunks de 128x128 y layout con cabecera S1; elegí la compresión a mano.

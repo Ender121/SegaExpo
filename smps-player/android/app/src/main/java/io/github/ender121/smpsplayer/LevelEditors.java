@@ -181,7 +181,7 @@ final class LevelEditors {
         o1.addView(fx); o1.addView(fy);
         box.addView(o1);
         String[] sol = {"nada", "arriba", "lados/abajo", "todo"};
-        final boolean s1 = lv.game == LevelData.Game.S1;
+        final boolean s1 = lv.s1();
         LinearLayout o2 = new LinearLayout(A);
         final Spinner top = spinner(sol, s1 ? (word >> 13) & 3 : (word >> 12) & 3), lrb = spinner(sol, (word >> 14) & 3);
         o2.addView(top, new LinearLayout.LayoutParams(0, -2, 1f));

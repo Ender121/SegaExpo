@@ -52,7 +52,7 @@ final class LevelView extends View {
     int ph() { return bgPlane ? lv.bgH : lv.fgH; }
 
     /** Valor de layout -> índice de chunk (en S1 el 0 es vacío y el resto va desplazado una posición). */
-    int chunkOf(int v) { return lv.game == LevelData.Game.S1 ? (v & 0x7F) - 1 : v & 0xFF; }
+    int chunkOf(int v) { return lv.s1() ? (v & 0x7F) - 1 : v & 0xFF; }
 
     void invalidateAll() { cache.clear(); invalidate(); }
     void invalidateChunk(int chunk) { cache.remove(chunk); invalidate(); }
@@ -87,7 +87,7 @@ final class LevelView extends View {
                 src.set(0, 0, cp, cp);
                 dst.set(Math.round(ox + x * cs), Math.round(oy + y * cs), Math.round(ox + (x + 1) * cs), Math.round(oy + (y + 1) * cs));
                 cv.drawBitmap(b, src, dst, p);
-                if (lv.game == LevelData.Game.S1 && (cv0 & 0x80) != 0 && cs > 12) {
+                if (lv.s1() && (cv0 & 0x80) != 0 && cs > 12) {
                     line.setColor(0xFFFFD000);
                     cv.drawRect(dst.left + 2, dst.top + 2, dst.left + 2 + Math.max(6, cs / 8), dst.top + 2 + Math.max(6, cs / 8), line);
                     line.setColor(0x55FFFFFF);

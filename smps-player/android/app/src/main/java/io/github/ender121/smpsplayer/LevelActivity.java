@@ -30,7 +30,7 @@ public class LevelActivity extends Activity {
     static final int TILES = 0, BLOCKS = 1, CHUNKS = 2, LAYFG = 3, LAYBG = 4, OBJS = 5, RINGS = 6, PAL = 7, NSLOT = 8;
     static final String[] SLOT = {"Baldosas", "Bloques 16×16", "Chunks", "Layout", "Layout BG", "Objetos", "Anillos", "Paleta"};
     static final int REQ_OPEN = 100, REQ_SAVE = 200, REQ_ADD = 300;
-    static final String[] GAMES = {"Sonic 1", "Sonic 2", "Sonic 3 & Knuckles", "Sonic CD (Mega CD)", "Knuckles' Chaotix (experimental)"};
+    static final String[] GAMES = {"Sonic 1", "Sonic 2", "Sonic 3 & Knuckles", "Sonic CD", "Knuckles' Chaotix"};
 
     LevelData lv = new LevelData(LevelData.Game.S2);
     LevelRenderer rn = new LevelRenderer(lv);

@@ -183,7 +183,7 @@ public class MainActivity extends Activity {
         });
         root.addView(bld);
         Button lvl = new Button(this);
-        lvl.setText("Editor de levels (S1 / S2 / S3K)");
+        lvl.setText("Editor de levels");
         lvl.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 pauseAudio();

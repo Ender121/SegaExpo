@@ -98,6 +98,7 @@ public class LevelActivity extends Activity {
         LinearLayout top2 = new LinearLayout(this);
         top2.addView(btn("Abrir ROM", new View.OnClickListener() { public void onClick(View v) { pickFile(REQ_ROM); } }), new LinearLayout.LayoutParams(0, -2, 1f));
         top2.addView(btn("Niveles", new View.OnClickListener() { public void onClick(View v) { levelList(); } }), new LinearLayout.LayoutParams(0, -2, 0.8f));
+        top2.addView(btn("Paletas", new View.OnClickListener() { public void onClick(View v) { paletteList(); } }), new LinearLayout.LayoutParams(0, -2, 0.8f));
         top2.addView(btn("Guardar todo en carpeta", new View.OnClickListener() { public void onClick(View v) {
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE);
         } }), new LinearLayout.LayoutParams(0, -2, 1.4f));
@@ -461,6 +462,68 @@ public class LevelActivity extends Activity {
     }
 
     java.util.List<RomLevels.Level> levels;
+
+    java.util.List<RomPalettes.Pal> romPals;
+
+    /** Lista las paletas de la tabla de la ROM (S1/S2); tocar una la aplica en su línea de la paleta del editor. */
+    void paletteList() {
+        if (rom == null) { toast("Primero abrí una ROM"); return; }
+        if (romPals == null) romPals = RomPalettes.find(rom);
+        if (romPals.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("Paletas").setMessage("No encontré una tabla de paletas (estilo Sonic 1/2) en esta ROM. Podés cargar una paleta a mano en la ranura «Paleta».").setPositiveButton("OK", null).show();
+            return;
+        }
+        final android.widget.ListView lvw = new android.widget.ListView(this);
+        lvw.setAdapter(new android.widget.BaseAdapter() {
+            public int getCount() { return romPals.size(); }
+            public Object getItem(int i) { return romPals.get(i); }
+            public long getItemId(int i) { return i; }
+            public View getView(int i, View cv, android.view.ViewGroup parent) {
+                RomPalettes.Pal p = romPals.get(i);
+                LinearLayout row = new LinearLayout(LevelActivity.this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setPadding(16, 8, 16, 8);
+                TextView t = new TextView(LevelActivity.this);
+                t.setText(p.text());
+                row.addView(t);
+                byte[] d = RomPalettes.data(rom, p);
+                int sw = 12, n = d.length / 2;
+                android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(Math.max(1, n) * sw, sw, android.graphics.Bitmap.Config.ARGB_8888);
+                for (int c = 0; c < n; c++) {
+                    int col = 0xFF000000 | LevelRenderer.cram(((d[c * 2] & 255) << 8) | (d[c * 2 + 1] & 255));
+                    for (int y = 0; y < sw; y++) for (int x = 0; x < sw; x++) bm.setPixel(c * sw + x, y, col);
+                }
+                android.widget.ImageView iv = new android.widget.ImageView(LevelActivity.this);
+                iv.setImageBitmap(bm);
+                iv.setAdjustViewBounds(true);
+                row.addView(iv);
+                return row;
+            }
+        });
+        final AlertDialog dlg = new AlertDialog.Builder(this).setTitle(romPals.size() + " paletas en la tabla $" + Integer.toHexString(romPals.get(0).table).toUpperCase())
+            .setView(lvw).setNegativeButton("Cerrar", null).show();
+        lvw.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+            public void onItemClick(android.widget.AdapterView<?> a, View v, int i, long id) {
+                RomPalettes.Pal p = romPals.get(i);
+                // los colores van a la posición de CRAM indicada: se aplican líneas completas desde dest/16
+                byte[] d = RomPalettes.data(rom, p);
+                int first = p.dest / 16, skip = p.dest % 16;
+                byte[] padded = new byte[(skip + d.length / 2) * 2];
+                System.arraycopy(d, 0, padded, skip * 2, d.length);
+                // conservar los colores anteriores de la línea cuando la paleta no la completa
+                for (int c = 0; c < skip; c++) { int q = rn.pal[first][c]; padded[c * 2] = (byte) 0; padded[c * 2 + 1] = (byte) 0; }
+                int[][] keep = new int[4][16];
+                for (int a2 = 0; a2 < 4; a2++) keep[a2] = rn.pal[a2].clone();
+                rn.loadPalette(padded, first);
+                for (int c = 0; c < skip && first < 4; c++) rn.pal[first][c] = keep[first][c];
+                int endColor = p.dest + d.length / 2;
+                for (int c = endColor; c < (endColor + 15) / 16 * 16 && c < 64; c++) rn.pal[c / 16][c % 16] = keep[c / 16][c % 16];
+                view.invalidateAll();
+                rebuildStrip();
+                toast("Paleta " + p.index + " aplicada");
+            }
+        });
+    }
 
     /** Detecta (una vez) las tablas de punteros de niveles de la ROM y muestra la lista. */
     void levelList() {

@@ -89,6 +89,25 @@ final class RomLevels {
                 run.add(r);
                 p += 4;
             }
+            // Variante de Sonic 1 con chunks SIN comprimir (cabecera de 16 bytes: baldosas, bloques, chunks, 0, paleta…)
+            if (run.size() == 2 && p + 8 <= n && (rom[p + 4] & 255) == 0 && (rom[p] & 255) == 0 && (rom[p + 5] & 255) != 0) {
+                int t = (((rom[p + 1] & 255) << 16) | ((rom[p + 2] & 255) << 8) | (rom[p + 3] & 255));
+                Ref bl = run.get(1);
+                int nb = bl.size / 8;
+                if (bl.fmt == GfxCodec.ENI && nb > 0 && t >= 0x200 && (t & 1) == 0 && t + 512 < n && classify(rom, padded, t, cache) == null) {
+                    int cnt = 0;
+                    while (cnt < 256 && t + (cnt + 1) * 512 <= n) {
+                        boolean ok = true;
+                        for (int w = 0; w < 256 && ok; w++) {
+                            int v = ((rom[t + cnt * 512 + w * 2] & 255) << 8) | (rom[t + cnt * 512 + w * 2 + 1] & 255);
+                            if ((v & 0x3FF) >= nb) ok = false;
+                        }
+                        if (!ok) break;
+                        cnt++;
+                    }
+                    if (cnt >= 2) { Ref c = ref(t, GfxCodec.RAW, cnt * 512, cnt * 512); run.add(c); p += 4; }
+                }
+            }
             if (run.size() >= 3) {
                 Level l = new Level(); l.table = a; l.refs = run;
                 assign(l);

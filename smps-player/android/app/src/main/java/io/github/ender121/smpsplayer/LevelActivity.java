@@ -441,7 +441,7 @@ public class LevelActivity extends Activity {
         rom = readAll(u);
         romName = displayName(u);
         hits.clear();
-        levels = null; layoutHits = null;
+        levels = null; layoutHits = null; romPals = null;
         toast("Buscando bloques comprimidos en " + romName + "…");
         final byte[] r = rom;
         new Thread(new Runnable() { public void run() {
@@ -464,6 +464,31 @@ public class LevelActivity extends Activity {
     java.util.List<RomLevels.Level> levels;
 
     java.util.List<RomPalettes.Pal> romPals;
+
+    /** Aplica una paleta de la ROM en su posición de CRAM sin tocar el resto. */
+    void applyPal(RomPalettes.Pal p) {
+        byte[] d = RomPalettes.data(rom, p);
+        int[][] keep = new int[4][16];
+        for (int a2 = 0; a2 < 4; a2++) keep[a2] = rn.pal[a2].clone();
+        for (int c = 0; c < d.length / 2 && p.dest + c < 64; c++)
+            keep[(p.dest + c) / 16][(p.dest + c) % 16] = LevelRenderer.cram(((d[c * 2] & 255) << 8) | (d[c * 2 + 1] & 255));
+        for (int a2 = 0; a2 < 4; a2++) rn.pal[a2] = keep[a2];
+        view.invalidateAll();
+        rebuildStrip();
+    }
+
+    /** Estilo Sonic 1: la cabecera de 16 bytes del nivel trae el ID de paleta en el byte 14; el de Sonic es la paleta de la línea 0. */
+    boolean autoPalette(RomLevels.Level l) {
+        if (romPals == null) romPals = RomPalettes.find(rom);
+        if (romPals.isEmpty() || l.table + 16 > rom.length || l.refs.size() != 3 || rom[l.table + 12] != 0) return false;
+        int id = rom[l.table + 14] & 255;
+        if (id >= romPals.size()) return false;
+        RomPalettes.Pal sonic = null;
+        for (RomPalettes.Pal q : romPals) if (q.dest == 0 && q.colors <= 16) { sonic = q; break; }
+        if (sonic != null) applyPal(sonic);
+        applyPal(romPals.get(id));
+        return true;
+    }
 
     /** Lista las paletas de la tabla de la ROM (S1/S2); tocar una la aplica en su línea de la paleta del editor. */
     void paletteList() {
@@ -505,21 +530,7 @@ public class LevelActivity extends Activity {
         lvw.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
             public void onItemClick(android.widget.AdapterView<?> a, View v, int i, long id) {
                 RomPalettes.Pal p = romPals.get(i);
-                // los colores van a la posición de CRAM indicada: se aplican líneas completas desde dest/16
-                byte[] d = RomPalettes.data(rom, p);
-                int first = p.dest / 16, skip = p.dest % 16;
-                byte[] padded = new byte[(skip + d.length / 2) * 2];
-                System.arraycopy(d, 0, padded, skip * 2, d.length);
-                // conservar los colores anteriores de la línea cuando la paleta no la completa
-                for (int c = 0; c < skip; c++) { int q = rn.pal[first][c]; padded[c * 2] = (byte) 0; padded[c * 2 + 1] = (byte) 0; }
-                int[][] keep = new int[4][16];
-                for (int a2 = 0; a2 < 4; a2++) keep[a2] = rn.pal[a2].clone();
-                rn.loadPalette(padded, first);
-                for (int c = 0; c < skip && first < 4; c++) rn.pal[first][c] = keep[first][c];
-                int endColor = p.dest + d.length / 2;
-                for (int c = endColor; c < (endColor + 15) / 16 * 16 && c < 64; c++) rn.pal[c / 16][c % 16] = keep[c / 16][c % 16];
-                view.invalidateAll();
-                rebuildStrip();
+                applyPal(p);
                 toast("Paleta " + p.index + " aplicada");
             }
         });
@@ -561,7 +572,8 @@ public class LevelActivity extends Activity {
         loadRef(TILES, l.tiles);
         loadRef(BLOCKS, l.blocks);
         loadRef(CHUNKS, l.chunks);
-        toast("Nivel cargado. Falta el layout: tocá «Layout» y elegí «detectar layouts».");
+        boolean pal = autoPalette(l);
+        toast("Nivel cargado" + (pal ? " con su paleta" : " (la paleta no se detectó: probá el botón «Paletas»)") + ". Falta el layout: tocá «Layout» y elegí «detectar layouts».");
     }
 
     java.util.List<RomLevels.LayoutHit> layoutHits;

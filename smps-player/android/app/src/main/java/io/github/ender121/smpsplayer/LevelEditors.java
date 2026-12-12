@@ -7,6 +7,7 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -41,21 +42,23 @@ final class LevelEditors {
     }
 
     // ---------- hojas de miniaturas ----------
-    private int[] tileSheet(int line) {
+    private int[] tileSheet(int line) { return tileSheet(line, false, false); }
+    private int[] tileSheet(int line, boolean fx, boolean fy) {
         LevelRenderer rn = A.rn;
         int n = rn.numTiles(), cols = 16, rows = Math.max(1, (n + cols - 1) / cols), w = cols * 8;
         int[] px = new int[w * rows * 8];
-        for (int t = 0; t < n; t++) rn.drawTile((line << 13) | t, px, w, (t % cols) * 8, (t / cols) * 8, false, false);
+        for (int t = 0; t < n; t++) rn.drawTile((line << 13) | t, px, w, (t % cols) * 8, (t / cols) * 8, fx, fy);
         for (int i = 0; i < px.length; i++) if (px[i] == 0) px[i] = (((i % w) / 8 + (i / w) / 8) & 1) == 0 ? 0xFF303030 : 0xFF3A3A3A;
         return px;
     }
 
-    private int[] blockSheet(int cols) {
+    private int[] blockSheet(int cols) { return blockSheet(cols, false, false); }
+    private int[] blockSheet(int cols, boolean fx, boolean fy) {
         LevelRenderer rn = A.rn;
         int n = A.lv.numBlocks(), rows = Math.max(1, (n + cols - 1) / cols), w = cols * 16;
         int[] px = new int[w * rows * 16];
         Arrays.fill(px, 0xFF202020);
-        for (int b = 0; b < n; b++) rn.drawBlock(b, px, w, (b % cols) * 16, (b / cols) * 16, false, false);
+        for (int b = 0; b < n; b++) rn.drawBlock(b, px, w, (b % cols) * 16, (b / cols) * 16, fx, fy);
         return px;
     }
 
@@ -75,17 +78,20 @@ final class LevelEditors {
         box.addView(opts);
         final PickGrid g = new PickGrid(A);
         g.sel = word & 0x7FF;
-        g.set(tileSheet((word >> 13) & 3), 8, 16, A.rn.numTiles());
-        g.listener = new PickGrid.Pick() { public void pick(int i) { st[0] = (st[0] & ~0x7FF) | i; } };
+        g.set(tileSheet((word >> 13) & 3, fx.isChecked(), fy.isChecked()), 8, 16, A.rn.numTiles());
+        g.listener = new PickGrid.Pick() { public void pick(int i) { if (i >= 0) st[0] = (st[0] & ~0x7FF) | i; } };
+        final Runnable reTile = new Runnable() { public void run() { g.set(tileSheet(line.getSelectedItemPosition(), fx.isChecked(), fy.isChecked()), 8, 16, A.rn.numTiles()); } };
+        CompoundButton.OnCheckedChangeListener cl = new CompoundButton.OnCheckedChangeListener() { public void onCheckedChanged(CompoundButton b, boolean c) { reTile.run(); } };
+        fx.setOnCheckedChangeListener(cl); fy.setOnCheckedChangeListener(cl);
         line.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            public void onItemSelected(AdapterView<?> a, View v, int pos, long id) { g.set(tileSheet(pos), 8, 16, A.rn.numTiles()); }
+            public void onItemSelected(AdapterView<?> a, View v, int pos, long id) { reTile.run(); }
             public void onNothingSelected(AdapterView<?> a) {}
         });
         Button px = new Button(A);
         px.setText("Editar píxeles de la baldosa elegida"); px.setAllCaps(false);
         px.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             pixelEditor(g.sel >= 0 ? g.sel : st[0] & 0x7FF, line.getSelectedItemPosition(), new Runnable() { public void run() {
-                g.set(tileSheet(line.getSelectedItemPosition()), 8, 16, A.rn.numTiles());
+                reTile.run();
             } });
         } });
         box.addView(px);
@@ -190,13 +196,15 @@ final class LevelEditors {
         tv.setText(s1 ? "Solidez" : "Solidez (plano 1 · plano 2)");
         box.addView(tv); box.addView(o2);
         final PickGrid g = new PickGrid(A);
-        g.set(blockSheet(16), 16, 16, lv.numBlocks());
+        g.set(blockSheet(16, fx.isChecked(), fy.isChecked()), 16, 16, lv.numBlocks());
         g.sel = word & 0x3FF;
-        g.listener = new PickGrid.Pick() { public void pick(int i) { st[0] = (st[0] & ~0x3FF) | i; } };
+        g.listener = new PickGrid.Pick() { public void pick(int i) { if (i >= 0) st[0] = (st[0] & ~0x3FF) | i; } };
+        CompoundButton.OnCheckedChangeListener cl2 = new CompoundButton.OnCheckedChangeListener() { public void onCheckedChanged(CompoundButton b, boolean c) { g.set(blockSheet(16, fx.isChecked(), fy.isChecked()), 16, 16, lv.numBlocks()); } };
+        fx.setOnCheckedChangeListener(cl2); fy.setOnCheckedChangeListener(cl2);
         Button eb = new Button(A);
         eb.setText("Editar el bloque elegido"); eb.setAllCaps(false);
         eb.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            blockEditor(g.sel >= 0 ? g.sel : st[0] & 0x3FF, new Runnable() { public void run() { g.set(blockSheet(16), 16, 16, lv.numBlocks()); } });
+            blockEditor(g.sel >= 0 ? g.sel : st[0] & 0x3FF, new Runnable() { public void run() { g.set(blockSheet(16, fx.isChecked(), fy.isChecked()), 16, 16, lv.numBlocks()); } });
         } });
         box.addView(eb);
         box.addView(g);

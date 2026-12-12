@@ -62,7 +62,7 @@ final class PickGrid extends View {
         if (e.getActionMasked() == MotionEvent.ACTION_UP) {
             float c = getWidth() / (float) cols;
             int i = (int) (e.getY() / c) * cols + (int) (e.getX() / c);
-            if (e.getX() >= 0 && e.getX() < getWidth() && i >= 0 && i < count) { sel = i; invalidate(); if (listener != null) listener.pick(i); }
+            if (e.getX() >= 0 && e.getX() < getWidth() && i >= 0 && i < count) { sel = (sel == i) ? -1 : i; invalidate(); if (listener != null) listener.pick(sel); }
         }
         return true;
     }

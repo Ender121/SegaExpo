@@ -156,6 +156,7 @@ public class LevelActivity extends Activity {
         tools4.addView(btn("Rejilla", new View.OnClickListener() { public void onClick(View v) { view.grid = !view.grid; view.invalidate(); } }), wc());
         tools4.addView(tb("Inicio", LevelView.START), wc());
         tools4.addView(btn("Datos del nivel", new View.OnClickListener() { public void onClick(View v) { infoDialog(); } }), wc());
+        tools4.addView(btn("Objetos ▸", new View.OnClickListener() { public void onClick(View v) { objectsMenu(); } }), wc());
         tools4.addView(btn("Colisión ▸", new View.OnClickListener() { public void onClick(View v) { collisionMenu(); } }), wc());
         tools4.addView(btn("Ver colisión", new View.OnClickListener() { public void onClick(View v) {
             view.showCol = !view.showCol;
@@ -173,6 +174,7 @@ public class LevelActivity extends Activity {
             public void drag(float x, float y) { entDrag(x, y); }
             public void up() {}
         };
+        view.names = new LevelView.Names() { public String name(int id) { return ObjectNames.name(lv.game, objZone, id); } };
         view.colInfo = new LevelView.Info() { public void info(String m) { status.setText(m); } };
         view.onStroke = new Runnable() { public void run() { pushUndo(); } };
         view.onStrokeEnd = new Runnable() { public void run() { strokeEnd(); } };
@@ -505,6 +507,95 @@ public class LevelActivity extends Activity {
     java.util.List<RomLevels.Level> levels;
 
     java.util.List<RomPalettes.Pal> romPals;
+
+    // =====================================================================
+    // Visualizador de objetos: nombres por juego/zona, lista y catálogo
+    // =====================================================================
+    String objLabel(LevelData.Obj o) {
+        String n = ObjectNames.name(lv.game, objZone, o.id);
+        return (n != null ? n : "Obj") + " ($" + String.format("%02X", o.id) + ")";
+    }
+
+    void objectsMenu() {
+        final boolean has = ObjectNames.has(lv.game);
+        final String[] it = {
+            "Zona de nombres: " + (objZone == null ? "(común)" : objZone),
+            view.showNames ? "Ocultar nombres en el mapa" : "Mostrar nombres en el mapa",
+            "Objetos de este nivel (" + lv.objs.size() + ")",
+            "Catálogo: elegir objeto para «+Objeto»"
+        };
+        new AlertDialog.Builder(this).setTitle("Objetos" + (has ? "" : " (sin catálogo de nombres para este juego)")).setItems(it, new android.content.DialogInterface.OnClickListener() {
+            public void onClick(android.content.DialogInterface d, int w) {
+                if (w == 0) pickObjZone();
+                else if (w == 1) { view.showNames = !view.showNames; view.invalidate(); }
+                else if (w == 2) objectList();
+                else objectCatalog();
+            }
+        }).show();
+    }
+
+    void pickObjZone() {
+        final java.util.List<String> z = new java.util.ArrayList<String>(ObjectNames.zones(lv.game));
+        if (z.isEmpty()) { toast("Este juego no tiene zonas con nombres propios"); return; }
+        z.add(0, "(común)");
+        new AlertDialog.Builder(this).setTitle("Zona de los nombres").setItems(z.toArray(new String[0]), new android.content.DialogInterface.OnClickListener() {
+            public void onClick(android.content.DialogInterface d, int w) { objZone = w == 0 ? null : z.get(w); view.invalidate(); }
+        }).show();
+    }
+
+    /** Lista agrupada por tipo: toca una fila para ir al primer objeto de ese tipo. */
+    void objectList() {
+        if (lv.objs.isEmpty()) { toast("Este nivel no tiene objetos cargados"); return; }
+        final java.util.TreeMap<Integer, java.util.ArrayList<Integer>> g = new java.util.TreeMap<Integer, java.util.ArrayList<Integer>>();
+        for (int i = 0; i < lv.objs.size(); i++) {
+            int id = lv.objs.get(i).id;
+            java.util.ArrayList<Integer> l = g.get(id);
+            if (l == null) { l = new java.util.ArrayList<Integer>(); g.put(id, l); }
+            l.add(i);
+        }
+        final java.util.ArrayList<Integer> ids = new java.util.ArrayList<Integer>(g.keySet());
+        String[] rows = new String[ids.size()];
+        for (int i = 0; i < rows.length; i++) {
+            int id = ids.get(i);
+            String n = ObjectNames.name(lv.game, objZone, id);
+            rows[i] = String.format("%02X", id) + "  " + (n != null ? n : "(sin nombre)") + "  ×" + g.get(id).size();
+        }
+        new AlertDialog.Builder(this).setTitle("Objetos del nivel").setItems(rows, new android.content.DialogInterface.OnClickListener() {
+            public void onClick(android.content.DialogInterface d, int w) {
+                final java.util.ArrayList<Integer> l = g.get(ids.get(w));
+                if (l.size() == 1) { goToObject(l.get(0)); return; }
+                String[] each = new String[l.size()];
+                for (int i = 0; i < each.length; i++) { LevelData.Obj o = lv.objs.get(l.get(i)); each[i] = "#" + l.get(i) + "  X=$" + Integer.toHexString(o.x).toUpperCase() + " Y=$" + Integer.toHexString(o.y).toUpperCase() + "  sub $" + Integer.toHexString(o.sub).toUpperCase(); }
+                new AlertDialog.Builder(LevelActivity.this).setTitle(rows0(ids.get(w))).setItems(each, new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d2, int w2) { goToObject(l.get(w2)); }
+                }).show();
+            }
+        }).show();
+    }
+
+    private String rows0(int id) { String n = ObjectNames.name(lv.game, objZone, id); return String.format("%02X", id) + " " + (n != null ? n : ""); }
+
+    void goToObject(int idx) {
+        LevelData.Obj o = lv.objs.get(idx);
+        view.selKind = 1; view.selIdx = idx;
+        view.centerOn(o.x, o.y);
+        status.setText(objLabel(o) + "  X=$" + Integer.toHexString(o.x).toUpperCase() + "  Y=$" + Integer.toHexString(o.y).toUpperCase() + "  sub $" + Integer.toHexString(o.sub).toUpperCase());
+    }
+
+    void objectCatalog() {
+        final java.util.List<Object[]> cat = ObjectNames.catalog(lv.game, objZone);
+        if (cat.isEmpty()) { toast("No hay catálogo de nombres para este juego"); return; }
+        String[] rows = new String[cat.size()];
+        for (int i = 0; i < rows.length; i++) rows[i] = String.format("%02X", (Integer) cat.get(i)[0]) + "  " + cat.get(i)[1];
+        new AlertDialog.Builder(this).setTitle("Catálogo (" + (objZone == null ? "común" : objZone) + ")").setItems(rows, new android.content.DialogInterface.OnClickListener() {
+            public void onClick(android.content.DialogInterface d, int w) {
+                newId = (Integer) cat.get(w)[0]; newSub = 0;
+                view.tool = LevelView.ENT_OBJ;
+                toast("Se añadirá «" + cat.get(w)[1] + "» ($" + String.format("%02X", newId) + ") con la herramienta +Objeto");
+                updateStatus();
+            }
+        }).show();
+    }
 
     // =====================================================================
     // Colisión dentro del editor de niveles
@@ -943,6 +1034,7 @@ public class LevelActivity extends Activity {
         loadRef(BLOCKS, l.blocks);
         loadRef(CHUNKS, l.chunks);
         boolean pal = autoPalette(l);
+        autoObjZone(l);
         toast("Nivel cargado" + (pal ? " con su paleta" : " (la paleta no se detectó: probá el botón «Paletas»)") + ". Falta el layout: tocá «Layout» y elegí «detectar layouts».");
     }
 
@@ -1293,6 +1385,15 @@ public class LevelActivity extends Activity {
 
     // ---------- entidades ----------
     int newId = 1, newSub = 0;
+    String objZone = null;
+
+    /** En Sonic 1 la zona sale del orden de la tabla de niveles (GHZ, LZ, MZ, SLZ, SYZ, SBZ). */
+    void autoObjZone(RomLevels.Level l) {
+        if (lv.game != LevelData.Game.S1 || levels == null) return;
+        int i = levels.indexOf(l);
+        String[] z = {"GHZ", "LZ", "MZ", "SLZ", "SYZ", "SBZ"};
+        if (i >= 0 && i < z.length) objZone = z[i];
+    }
 
     void entDown(float x, float y) {
         int tool = view.tool;
@@ -1351,7 +1452,20 @@ public class LevelActivity extends Activity {
         final LevelData.Ring r = isObj ? null : lv.rings.get(view.selIdx);
         final android.widget.EditText ex = field(box, "X (decimal)", String.valueOf(isObj ? o.x : r.x));
         final android.widget.EditText ey = field(box, "Y (decimal)", String.valueOf(isObj ? o.y : r.y));
-        final android.widget.EditText ei = isObj ? field(box, "ID (hex)", Integer.toHexString(o.id)) : null;
+        final android.widget.EditText ei = isObj ? field(box, "ID (hex)" + (ObjectNames.name(lv.game, objZone, o.id) != null ? " – " + ObjectNames.name(lv.game, objZone, o.id) : ""), Integer.toHexString(o.id)) : null;
+        if (isObj && ObjectNames.has(lv.game)) {
+            Button pk = new Button(this); pk.setText("Elegir del catálogo"); pk.setAllCaps(false);
+            final android.widget.EditText eiF = ei;
+            pk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                final java.util.List<Object[]> cat = ObjectNames.catalog(lv.game, objZone);
+                String[] rows = new String[cat.size()];
+                for (int i = 0; i < rows.length; i++) rows[i] = String.format("%02X", (Integer) cat.get(i)[0]) + "  " + cat.get(i)[1];
+                new AlertDialog.Builder(LevelActivity.this).setTitle("Objeto").setItems(rows, new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) { eiF.setText(Integer.toHexString((Integer) cat.get(w)[0])); }
+                }).show();
+            } });
+            box.addView(pk);
+        }
         final android.widget.EditText es = isObj ? field(box, "Subtipo (hex)", Integer.toHexString(o.sub)) : null;
         final android.widget.CheckBox cx = new android.widget.CheckBox(this), cy = new android.widget.CheckBox(this), cr = new android.widget.CheckBox(this);
         final android.widget.EditText es2 = isObj && lv.obj8() ? field(box, "Subtipo 2 (hex)", Integer.toHexString(o.sub2)) : null;

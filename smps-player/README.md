@@ -264,3 +264,14 @@ Tras *Abrir ROM*, el botón **Paletas** busca la tabla de paletas de Sonic 1/2 (
 ### Colisión dentro del editor de niveles
 
 El botón **Colisión ▸** del editor de niveles carga los datos de colisión (alturas, ángulos e índice bloque → baldosa, desde archivos o desde direcciones de la ROM) y **Ver colisión** los dibuja sobre el mapa: cian = sólido completo, verde = solo la parte de arriba, naranja = solo laterales/techo, respetando los flips del bloque. Con **Col. gotero** tocás un bloque del mapa y se elige su baldosa de colisión; con **Col. pincel** asignás la baldosa elegida a los bloques que toques (cambia el índice, así que afecta a todos los lugares donde se use ese bloque). La pantalla de edición de baldosas (*Colisión ▸ Editor de baldosas*) comparte los mismos datos. Por ahora se muestra solo el camino de colisión 1.
+
+## Visualizador de objetos
+
+El botón **Objetos ▸** del editor de niveles muestra los objetos con su nombre (el catálogo sale de las definiciones de objetos de SonLVL, por juego y por zona, porque una misma ID significa cosas distintas según la zona):
+
+- **Mostrar nombres en el mapa** y color distinto por tipo de objeto.
+- **Objetos de este nivel**: lista agrupada por tipo con la cantidad; tocás uno y el mapa se centra en él.
+- **Catálogo**: elegís un objeto por nombre y se añade con la herramienta *+Objeto*; el editor de un objeto también tiene «Elegir del catálogo».
+- **Zona de nombres**: se cambia a mano (en Sonic 1 se pone sola al elegir un nivel de la lista *Niveles*).
+
+Juegos con catálogo: Sonic 1. (No dibuja los sprites del objeto, solo cuadro de color con nombre.)

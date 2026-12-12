@@ -25,7 +25,9 @@ final class LevelView extends View {
     int tool = PAN;
     Listener listener;
     Runnable onStroke, onStrokeEnd;
-    boolean showCol;
+    boolean showCol, showNames;
+    interface Names { String name(int id); }
+    Names names;
     interface Info { void info(String s); }
     Info colInfo;
     int sx0 = -1, sy0, sx1, sy1;      // selección rectangular en celdas (sx0 < 0 = ninguna)
@@ -146,13 +148,28 @@ final class LevelView extends View {
         for (int i = 0; i < lv.objs.size(); i++) {
             LevelData.Obj o = lv.objs.get(i);
             float x = ox + o.x * scale, y = oy + o.y * scale, h = Math.max(4, 8 * scale);
-            q.setStyle(Paint.Style.FILL); q.setColor(0xAAFF5A00);
+            q.setStyle(Paint.Style.FILL); q.setColor(0xAA000000 | objColor(o.id));
             cv.drawRect(x - h, y - h, x + h, y + h, q);
             q.setStyle(Paint.Style.STROKE); q.setStrokeWidth(selKind == 1 && selIdx == i ? 4 : 1.5f);
             q.setColor(selKind == 1 && selIdx == i ? 0xFFFFFFFF : 0xFF000000);
             cv.drawRect(x - h, y - h, x + h, y + h, q);
             if (scale > 0.35f) { q.setStyle(Paint.Style.FILL); q.setColor(0xFFFFFFFF); cv.drawText(Integer.toHexString(o.id).toUpperCase(), x - h + 2, y + 4, q); }
+            if (showNames && names != null && scale > 0.3f) {
+                String nm = names.name(o.id);
+                if (nm != null) {
+                    q.setTextSize(Math.max(18, 22 * Math.min(1.5f, scale)));
+                    q.setStyle(Paint.Style.FILL); q.setColor(0xFF000000); cv.drawText(nm, x - h + 1, y - h - 3 + 1, q);
+                    q.setColor(0xFFFFFFFF); cv.drawText(nm, x - h, y - h - 3, q);
+                    q.setTextSize(Math.max(10, 9 * scale * 2));
+                }
+            }
         }
+    }
+
+    /** Color estable por ID de objeto, para distinguir tipos de un vistazo. */
+    static int objColor(int id) {
+        float[] hsv = {(id * 47) % 360, 0.85f, 0.95f};
+        return android.graphics.Color.HSVToColor(hsv) & 0xFFFFFF;
     }
 
     float toLevelX(float sx) { return (sx - ox) / scale; }
@@ -292,6 +309,11 @@ final class LevelView extends View {
     }
 
     /** Centra el layout en pantalla ajustando el zoom. */
+    void centerOn(float lx, float ly) {
+        ox = getWidth() / 2f - lx * scale; oy = getHeight() / 2f - ly * scale;
+        invalidate();
+    }
+
     void fit() {
         if (lv == null || pw() <= 0 || getWidth() == 0) return;
         float s = Math.min(getWidth() / (float) (pw() * lv.chunkPx()), getHeight() / (float) (ph() * lv.chunkPx()));

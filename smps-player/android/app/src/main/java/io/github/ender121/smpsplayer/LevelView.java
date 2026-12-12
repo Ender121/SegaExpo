@@ -12,7 +12,7 @@ import android.view.View;
 
 /** Muestra y edita el layout (FG o BG) de un nivel: zoom con pellizco, arrastre y pintado de chunks. */
 final class LevelView extends View {
-    static final int PAN = 0, PAINT = 1, PICK = 2, ENT_SEL = 3, ENT_OBJ = 4, ENT_RING = 5, LOOP = 6, ERASE = 7;
+    static final int PAN = 0, PAINT = 1, PICK = 2, ENT_SEL = 3, ENT_OBJ = 4, ENT_RING = 5, LOOP = 6, ERASE = 7, SELECT = 8, FILL = 9, PASTE = 10, START = 11;
     interface EntListener { void down(float lx, float ly); void drag(float lx, float ly); void up(); }
     EntListener ent;
     int selKind, selIdx = -1;          // 0 nada, 1 objeto, 2 anillo
@@ -24,6 +24,9 @@ final class LevelView extends View {
     boolean grid = true;
     int tool = PAN;
     Listener listener;
+    Runnable onStroke, onStrokeEnd;
+    int sx0 = -1, sy0, sx1, sy1;      // selección rectangular en celdas (sx0 < 0 = ninguna)
+    private int ancX, ancY;
     float scale = 0.5f, ox = 0, oy = 0;
     private final SparseArray<Bitmap> cache = new SparseArray<Bitmap>();
     private final Paint p = new Paint(), line = new Paint();
@@ -101,7 +104,29 @@ final class LevelView extends View {
         drawEntities(cv);
     }
 
-    void drawOverlay(Canvas cv) {}
+    void drawOverlay(Canvas cv) {
+        if (lv == null) return;
+        Paint q = new Paint();
+        q.setStyle(Paint.Style.STROKE);
+        if (lv.bounds != null) {
+            q.setColor(0xFF00E5FF); q.setStrokeWidth(3);
+            cv.drawRect(ox + lv.bounds[0] * scale, oy + lv.bounds[2] * scale, ox + lv.bounds[1] * scale, oy + lv.bounds[3] * scale, q);
+        }
+        if (lv.startX >= 0 && lv.startY >= 0) {
+            float x = ox + lv.startX * scale, y = oy + lv.startY * scale, r = Math.max(8, 12 * scale);
+            q.setColor(0xFF00FF40); q.setStrokeWidth(4);
+            cv.drawLine(x - r, y, x + r, y, q); cv.drawLine(x, y - r, x, y + r, q);
+            cv.drawCircle(x, y, r * 0.6f, q);
+        }
+        if (sx0 >= 0) {
+            float cs = lv.chunkPx() * scale;
+            int a = Math.min(sx0, sx1), b = Math.max(sx0, sx1), c = Math.min(sy0, sy1), d = Math.max(sy0, sy1);
+            q.setStyle(Paint.Style.FILL); q.setColor(0x4400AAFF);
+            cv.drawRect(ox + a * cs, oy + c * cs, ox + (b + 1) * cs, oy + (d + 1) * cs, q);
+            q.setStyle(Paint.Style.STROKE); q.setColor(0xFF00AAFF); q.setStrokeWidth(3);
+            cv.drawRect(ox + a * cs, oy + c * cs, ox + (b + 1) * cs, oy + (d + 1) * cs, q);
+        }
+    }
 
     private void drawEntities(Canvas cv) {
         if (lv == null) return;
@@ -132,7 +157,7 @@ final class LevelView extends View {
     @Override public boolean onTouchEvent(MotionEvent e) {
         sg.onTouchEvent(e);
         if (sg.isInProgress() || e.getPointerCount() > 1) { scaling = true; return true; }
-        if (tool >= ENT_SEL && tool <= ENT_RING && ent != null) {
+        if ((tool >= ENT_SEL && tool <= ENT_RING || tool == START) && ent != null) {
             int a = e.getActionMasked();
             if (scaling) { if (a == MotionEvent.ACTION_UP) scaling = false; return true; }
             if (a == MotionEvent.ACTION_DOWN) ent.down(toLevelX(e.getX()), toLevelY(e.getY()));
@@ -143,19 +168,31 @@ final class LevelView extends View {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 lx = e.getX(); ly = e.getY(); moved = false; scaling = false; lastCx = lastCy = -1;
-                if (tool == PAINT || tool == PICK || tool == LOOP || tool == ERASE) hit(e.getX(), e.getY());
+                if (tool == PAINT || tool == LOOP || tool == ERASE || tool == FILL || tool == PASTE) { if (onStroke != null) onStroke.run(); }
+                if (tool == SELECT) {
+                    int[] c0 = cellAt(e.getX(), e.getY());
+                    ancX = c0[0]; ancY = c0[1]; sx0 = sx1 = ancX; sy0 = sy1 = ancY; invalidate();
+                } else if (tool == PAINT || tool == PICK || tool == LOOP || tool == ERASE || tool == FILL || tool == PASTE) hit(e.getX(), e.getY());
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (scaling) { lx = e.getX(); ly = e.getY(); return true; }
                 if (tool == PAN) { ox += e.getX() - lx; oy += e.getY() - ly; lx = e.getX(); ly = e.getY(); invalidate(); }
                 else if (tool == PAINT || tool == LOOP || tool == ERASE) hit(e.getX(), e.getY());
+                else if (tool == SELECT) { int[] c1 = cellAt(e.getX(), e.getY()); sx0 = ancX; sy0 = ancY; sx1 = c1[0]; sy1 = c1[1]; invalidate(); }
                 return true;
             case MotionEvent.ACTION_UP:
                 if (scaling) { scaling = false; return true; }
+                if (onStrokeEnd != null && (tool == PAINT || tool == LOOP || tool == ERASE || tool == FILL || tool == PASTE)) onStrokeEnd.run();
                 if (tool == PAN && Math.abs(e.getX() - lx) < 6 && Math.abs(e.getY() - ly) < 6) hit(e.getX(), e.getY());
                 return true;
         }
         return true;
+    }
+
+    private int[] cellAt(float sx, float sy) {
+        int cp = lv.chunkPx();
+        int cx = (int) Math.floor(toLevelX(sx) / cp), cy = (int) Math.floor(toLevelY(sy) / cp);
+        return new int[] {Math.max(0, Math.min(pw() - 1, cx)), Math.max(0, Math.min(ph() - 1, cy))};
     }
 
     private void hit(float sx, float sy) {

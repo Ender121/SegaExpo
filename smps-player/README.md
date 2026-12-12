@@ -254,3 +254,9 @@ El editor de niveles tiene dos juegos más en el selector:
 ## Paletas de la ROM
 
 Tras *Abrir ROM*, el botón **Paletas** busca la tabla de paletas de Sonic 1/2 (entradas de 8 bytes: puntero, destino en CRAM, nº de palabras largas) en cualquier ROM, lista las paletas con sus colores y, al tocar una, la aplica en su línea del editor (p. ej. la de Sonic en la línea 0 y la del nivel en las líneas 1–3). Las ROMs de S3&K usan otra tabla y por ahora no se detectan.
+
+## Editor de niveles: layout, datos del nivel y colisión
+
+- **Herramientas del layout**: *Selección* (arrastrar un rectángulo), *Balde* (rellena una zona de celdas iguales), *Copiar / Cortar / Pegar* (tocá la celda de destino = esquina superior izquierda), *Rellenar sel.*, *Vaciar sel.*, *Voltear ↔ / ↕* de la selección, *Deshacer / Rehacer* (hasta 300 pasos, cada trazo cuenta como uno) y *Rejilla*.
+- **Datos del nivel**: botón *Inicio* (tocá o arrastrá en el mapa para fijar la posición inicial) y *Datos del nivel*: abre un registro de un archivo o de la ROM (dirección en hex) en formato inicio X/Y (4 bytes), tamaño S1 (12 bytes), límites (8 bytes) o Chaotix (14 bytes: cámara X/Y, ancho y alto en chunks de 128 px, 4 palabras extra). Al aplicar se dibujan los límites (rectángulo celeste) y el inicio (cruz verde); se puede guardar el registro editado.
+- **Colisión** (botón *Colisión*): 256 baldosas de 16 columnas (altura con signo: positivo desde abajo, negativo desde arriba), pintadas con el dedo; ángulo por baldosa (a mano o automático para suelos); índice bloque → baldosa; voltear, copiar/pegar y deshacer. Guarda *alturas* (array 1), *rotado* (array 2, generado con el mismo algoritmo que SonLVL), *ángulos* e *índice*. Los formatos son los de S1/S2/S3&K (4096 + 4096 + 256 bytes).

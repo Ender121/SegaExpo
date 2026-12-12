@@ -11,6 +11,7 @@ import android.provider.OpenableColumns;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.EditText;
 import android.widget.Button;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -54,7 +55,7 @@ public class LevelActivity extends Activity {
     java.util.List<RomScan.Hit> hits = new java.util.ArrayList<RomScan.Hit>();
     int[] nextRom = null;                       // {desplazamiento, bytes comprimidos} del siguiente bloque cargado desde la ROM
     final int[] romOffSlot = new int[NSLOT], romLenSlot = new int[NSLOT];
-    static final int REQ_ROM = 400, REQ_TREE = 401;
+    static final int REQ_ROM = 400, REQ_TREE = 401, REQ_INFO_OPEN = 500, REQ_INFO_SAVE = 501;
     { for (int i = 0; i < 3; i++) segs.add(new java.util.ArrayList<Seg>()); }
 
     static boolean isSeg(int s) { return s == TILES || s == BLOCKS || s == CHUNKS; }
@@ -139,6 +140,25 @@ public class LevelActivity extends Activity {
         tools3.addView(btn("Editar", new View.OnClickListener() { public void onClick(View v) { editEntity(); } }), lp());
         tools3.addView(btn("Borrar", new View.OnClickListener() { public void onClick(View v) { deleteEntity(); } }), lp());
         root.addView(tools3);
+        HorizontalScrollView tsv = new HorizontalScrollView(this);
+        LinearLayout tools4 = new LinearLayout(this);
+        tools4.addView(tb("Selección", LevelView.SELECT), wc());
+        tools4.addView(tb("Balde", LevelView.FILL), wc());
+        tools4.addView(btn("Copiar", new View.OnClickListener() { public void onClick(View v) { copySel(false); } }), wc());
+        tools4.addView(btn("Cortar", new View.OnClickListener() { public void onClick(View v) { copySel(true); } }), wc());
+        tools4.addView(tb("Pegar", LevelView.PASTE), wc());
+        tools4.addView(btn("Rellenar sel.", new View.OnClickListener() { public void onClick(View v) { fillSel(true); } }), wc());
+        tools4.addView(btn("Vaciar sel.", new View.OnClickListener() { public void onClick(View v) { fillSel(false); } }), wc());
+        tools4.addView(btn("Voltear ↔", new View.OnClickListener() { public void onClick(View v) { flipSel(true); } }), wc());
+        tools4.addView(btn("Voltear ↕", new View.OnClickListener() { public void onClick(View v) { flipSel(false); } }), wc());
+        tools4.addView(btn("↶ Deshacer", new View.OnClickListener() { public void onClick(View v) { undoLayout(); } }), wc());
+        tools4.addView(btn("↷ Rehacer", new View.OnClickListener() { public void onClick(View v) { redoLayout(); } }), wc());
+        tools4.addView(btn("Rejilla", new View.OnClickListener() { public void onClick(View v) { view.grid = !view.grid; view.invalidate(); } }), wc());
+        tools4.addView(tb("Inicio", LevelView.START), wc());
+        tools4.addView(btn("Datos del nivel", new View.OnClickListener() { public void onClick(View v) { infoDialog(); } }), wc());
+        tools4.addView(btn("Colisión", new View.OnClickListener() { public void onClick(View v) { startActivity(new Intent(LevelActivity.this, CollisionActivity.class)); } }), wc());
+        tsv.addView(tools4);
+        root.addView(tsv);
 
         view = new LevelView(this);
         view.lv = lv; view.rn = rn;
@@ -147,6 +167,8 @@ public class LevelActivity extends Activity {
             public void drag(float x, float y) { entDrag(x, y); }
             public void up() {}
         };
+        view.onStroke = new Runnable() { public void run() { pushUndo(); } };
+        view.onStrokeEnd = new Runnable() { public void run() { strokeEnd(); } };
         view.listener = new LevelView.Listener() { public void cell(int cx, int cy, int tool) { onCell(cx, cy, tool); } };
         root.addView(view, new LinearLayout.LayoutParams(-1, 0, 1f));
 
@@ -170,6 +192,8 @@ public class LevelActivity extends Activity {
         filesBtn.setText("Archivos ▴");
     }
 
+    private LinearLayout.LayoutParams wc() { return new LinearLayout.LayoutParams(-2, -2); }
+
     private LinearLayout.LayoutParams lp() { return new LinearLayout.LayoutParams(0, -2, 1f); }
 
     private Button btn(String t, View.OnClickListener l) {
@@ -190,6 +214,7 @@ public class LevelActivity extends Activity {
         view.lv = lv; view.rn = rn; view.bgPlane = false;
         planeBtn.setText("Plano: FG");
         for (int i = 0; i < 3; i++) segs.get(i).clear();
+        undoS.clear(); redoS.clear();
         for (int s = 0; s < NSLOT; s++) { uris[s] = null; names[s] = null; loaded[s] = false; dirty[s] = false; }
         int[] def = defaults(g);
         for (int s = 0; s < NSLOT; s++) {
@@ -259,6 +284,14 @@ public class LevelActivity extends Activity {
         try {
             if (req == REQ_ROM) { openRom(u); return; }
             if (req == REQ_TREE) { saveAllToTree(u); return; }
+            if (req == REQ_INFO_OPEN) { infoFile = readAll(u); infoName = displayName(u); infoLoadRecord(); infoDialog(); return; }
+            if (req == REQ_INFO_SAVE) {
+                OutputStream os = getContentResolver().openOutputStream(u, "wt");
+                if (os == null) throw new Exception("no se pudo escribir");
+                try { os.write(infoOut); } finally { os.close(); }
+                toast("Guardado (" + infoOut.length + " bytes)");
+                return;
+            }
             if (req >= REQ_SAVE && req < REQ_SAVE + NSLOT) {
                 int s = req - REQ_SAVE;
                 if (isSeg(s)) {
@@ -313,6 +346,7 @@ public class LevelActivity extends Activity {
             case RINGS: lv.parseRings(d); break;
             case PAL: loadPalFile(d, name); break;
         }
+        if (s == LAYFG || s == LAYBG) { undoS.clear(); redoS.clear(); }
         uris[s] = u; names[s] = name; loaded[s] = true; dirty[s] = false;
         if (nextRom != null) { romOffSlot[s] = nextRom[0]; romLenSlot[s] = nextRom[1]; nextRom = null; } else romOffSlot[s] = -1;
         openBtn[s].setText(SLOT[s] + ": " + name);
@@ -464,6 +498,234 @@ public class LevelActivity extends Activity {
     java.util.List<RomLevels.Level> levels;
 
     java.util.List<RomPalettes.Pal> romPals;
+
+    // =====================================================================
+    // Herramientas del layout: deshacer, selección, copiar/pegar, rellenar
+    // =====================================================================
+    static final class Snap { byte[] fg, bg; int fgW, fgH, bgW, bgH; }
+    final java.util.ArrayList<Snap> undoS = new java.util.ArrayList<Snap>(), redoS = new java.util.ArrayList<Snap>();
+    byte[] clipD; int clipW, clipH;
+
+    Snap snap() {
+        Snap s = new Snap();
+        s.fg = lv.fg == null ? null : lv.fg.clone(); s.bg = lv.bg == null ? null : lv.bg.clone();
+        s.fgW = lv.fgW; s.fgH = lv.fgH; s.bgW = lv.bgW; s.bgH = lv.bgH;
+        return s;
+    }
+
+    static boolean same(Snap a, Snap b) {
+        return a.fgW == b.fgW && a.fgH == b.fgH && a.bgW == b.bgW && a.bgH == b.bgH
+            && java.util.Arrays.equals(a.fg, b.fg) && java.util.Arrays.equals(a.bg, b.bg);
+    }
+
+    void pushUndo() {
+        undoS.add(snap());
+        if (undoS.size() > 300) undoS.remove(0);
+        redoS.clear();
+    }
+
+    /** Si el trazo no cambió nada, descarta la instantánea. */
+    void strokeEnd() {
+        if (!undoS.isEmpty() && same(undoS.get(undoS.size() - 1), snap())) undoS.remove(undoS.size() - 1);
+    }
+
+    void restore(Snap s) {
+        lv.fg = s.fg; lv.bg = s.bg; lv.fgW = s.fgW; lv.fgH = s.fgH; lv.bgW = s.bgW; lv.bgH = s.bgH;
+        dirty[LAYFG] = dirty[LAYBG] = true;
+        view.invalidate();
+        updateStatus();
+    }
+
+    void undoLayout() {
+        if (undoS.isEmpty()) { toast("No hay nada que deshacer"); return; }
+        redoS.add(snap());
+        restore(undoS.remove(undoS.size() - 1));
+    }
+
+    void redoLayout() {
+        if (redoS.isEmpty()) { toast("No hay nada que rehacer"); return; }
+        undoS.add(snap());
+        restore(redoS.remove(redoS.size() - 1));
+    }
+
+    int[] selRect() {
+        if (view.sx0 < 0) return null;
+        return new int[] {Math.min(view.sx0, view.sx1), Math.min(view.sy0, view.sy1), Math.max(view.sx0, view.sx1), Math.max(view.sy0, view.sy1)};
+    }
+
+    void copySel(boolean cut) {
+        int[] r = selRect();
+        if (r == null) { toast("Primero marcá una zona con «Selección»"); return; }
+        byte[] d = view.data(); int w = view.pw();
+        clipW = r[2] - r[0] + 1; clipH = r[3] - r[1] + 1;
+        clipD = new byte[clipW * clipH];
+        for (int y = 0; y < clipH; y++) for (int x = 0; x < clipW; x++) clipD[y * clipW + x] = d[(r[1] + y) * w + r[0] + x];
+        if (cut) { pushUndo(); for (int y = r[1]; y <= r[3]; y++) for (int x = r[0]; x <= r[2]; x++) d[y * w + x] = 0; dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate(); }
+        toast((cut ? "Cortado " : "Copiado ") + clipW + "×" + clipH + " celdas. Tocá «Pegar» y la celda de destino (esquina superior izquierda).");
+    }
+
+    void pasteAt(int cx, int cy) {
+        if (clipD == null) { toast("No hay nada copiado"); return; }
+        byte[] d = view.data(); int w = view.pw(), h = view.ph();
+        for (int y = 0; y < clipH; y++) for (int x = 0; x < clipW; x++)
+            if (cx + x < w && cy + y < h) d[(cy + y) * w + cx + x] = clipD[y * clipW + x];
+        view.sx0 = cx; view.sy0 = cy; view.sx1 = Math.min(w - 1, cx + clipW - 1); view.sy1 = Math.min(h - 1, cy + clipH - 1);
+        dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate();
+    }
+
+    int paintValue(int old) { return lv.s1() ? (selValue & 0x7F) | (old & 0x80) : selValue & 0xFF; }
+
+    void fillSel(boolean withChunk) {
+        int[] r = selRect();
+        if (r == null) { toast("Primero marcá una zona con «Selección»"); return; }
+        pushUndo();
+        byte[] d = view.data(); int w = view.pw();
+        for (int y = r[1]; y <= r[3]; y++) for (int x = r[0]; x <= r[2]; x++) d[y * w + x] = withChunk ? (byte) paintValue(d[y * w + x]) : 0;
+        dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate();
+    }
+
+    void flipSel(boolean horizontal) {
+        int[] r = selRect();
+        if (r == null) { toast("Primero marcá una zona con «Selección»"); return; }
+        pushUndo();
+        byte[] d = view.data(); int w = view.pw();
+        int sw = r[2] - r[0] + 1, sh = r[3] - r[1] + 1;
+        byte[] t = new byte[sw * sh];
+        for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) t[y * sw + x] = d[(r[1] + y) * w + r[0] + x];
+        for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++)
+            d[(r[1] + y) * w + r[0] + x] = horizontal ? t[y * sw + (sw - 1 - x)] : t[(sh - 1 - y) * sw + x];
+        dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate();
+    }
+
+    void floodFill(int cx, int cy) {
+        byte[] d = view.data(); int w = view.pw(), h = view.ph();
+        int target = d[cy * w + cx] & 255, nv = paintValue(target);
+        if (target == nv) return;
+        int[] stack = new int[w * h + 1]; int sp = 0;
+        stack[sp++] = cy * w + cx;
+        while (sp > 0) {
+            int i = stack[--sp];
+            if ((d[i] & 255) != target) continue;
+            d[i] = (byte) nv;
+            int x = i % w, y = i / w;
+            if (x > 0) stack[sp++] = i - 1;
+            if (x < w - 1) stack[sp++] = i + 1;
+            if (y > 0) stack[sp++] = i - w;
+            if (y < h - 1) stack[sp++] = i + w;
+        }
+        dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate();
+    }
+
+    // =====================================================================
+    // Datos del nivel: posición inicial, límites de cámara y tamaño
+    // =====================================================================
+    int infoFmt = 0, infoIdx = 0;
+    byte[] infoFile, infoOut;
+    String infoName;
+    int[] infoVals = new int[2];
+
+    void setStart(float x, float y) {
+        lv.startX = Math.max(0, (int) x); lv.startY = Math.max(0, (int) y);
+        if (infoFmt == 0 && infoVals.length >= 2) { infoVals[0] = lv.startX; infoVals[1] = lv.startY; }
+        view.invalidate();
+        status.setText("Inicio: X=$" + Integer.toHexString(lv.startX).toUpperCase() + "  Y=$" + Integer.toHexString(lv.startY).toUpperCase());
+    }
+
+    void infoLoadRecord() {
+        if (infoFile == null) return;
+        int len = infoFile.length;
+        infoFmt = len == 4 ? 0 : len % 14 == 0 ? 3 : len % 12 == 0 ? 1 : len % 8 == 0 ? 2 : 0;
+        infoIdx = 0;
+        infoVals = LevelInfo.parse(LevelInfo.FORMATS[infoFmt], infoFile, 0);
+    }
+
+    private static String hx(int v) { return Integer.toHexString(v).toUpperCase(); }
+
+    void infoDialog() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(24, 8, 24, 0);
+        final Spinner sp = new Spinner(this);
+        String[] names = new String[LevelInfo.FORMATS.length];
+        for (int i = 0; i < names.length; i++) names[i] = LevelInfo.FORMATS[i].name;
+        sp.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, names));
+        sp.setSelection(infoFmt);
+        box.addView(sp);
+        final EditText eIdx = new EditText(this);
+        eIdx.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        eIdx.setText(String.valueOf(infoIdx));
+        TextView ti = new TextView(this); ti.setText("Registro nº (si el archivo tiene varios, p. ej. uno por acto)");
+        box.addView(ti); box.addView(eIdx);
+        final EditText eRom = new EditText(this);
+        eRom.setHint("dirección en la ROM (hex), opcional");
+        box.addView(eRom);
+        LinearLayout row = new LinearLayout(this);
+        row.addView(btn("Abrir archivo", new View.OnClickListener() { public void onClick(View v) { pickFile(REQ_INFO_OPEN); } }), lp());
+        final LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        final java.util.ArrayList<EditText> edits = new java.util.ArrayList<EditText>();
+        final Runnable build = new Runnable() { public void run() {
+            fields.removeAllViews(); edits.clear();
+            LevelInfo.Fmt f = LevelInfo.FORMATS[infoFmt];
+            if (infoVals == null || infoVals.length != f.sizes.length) infoVals = new int[f.sizes.length];
+            for (int i = 0; i < f.sizes.length; i++) {
+                TextView t = new TextView(LevelActivity.this); t.setText(f.labels[i] + " (hex)");
+                EditText e = new EditText(LevelActivity.this); e.setSingleLine(true); e.setText(hx(infoVals[i]));
+                fields.addView(t); fields.addView(e); edits.add(e);
+            }
+        } };
+        row.addView(btn("Leer de la ROM", new View.OnClickListener() { public void onClick(View v) {
+            try {
+                if (rom == null) { toast("Primero abrí una ROM"); return; }
+                int off = Integer.parseInt(eRom.getText().toString().trim().replace("$", "").replace("0x", ""), 16);
+                LevelInfo.Fmt f = LevelInfo.FORMATS[infoFmt];
+                int idx = Integer.parseInt(eIdx.getText().toString().trim().isEmpty() ? "0" : eIdx.getText().toString().trim());
+                int o = off + idx * f.size();
+                if (o < 0 || o + f.size() > rom.length) { toast("Fuera de la ROM"); return; }
+                infoVals = LevelInfo.parse(f, rom, o);
+                build.run();
+            } catch (Exception e) { toast("Dirección no válida"); }
+        } }), lp());
+        box.addView(row);
+        box.addView(fields);
+        sp.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            boolean first = true;
+            public void onItemSelected(AdapterView<?> a, View v, int pos, long id) {
+                if (first) { first = false; build.run(); return; }
+                infoFmt = pos;
+                infoVals = infoFile != null ? LevelInfo.parse(LevelInfo.FORMATS[pos], infoFile, 0) : new int[LevelInfo.FORMATS[pos].sizes.length];
+                build.run();
+            }
+            public void onNothingSelected(AdapterView<?> a) {}
+        });
+        build.run();
+        ScrollView sv = new ScrollView(this); sv.addView(box);
+        final java.lang.Runnable collect = new Runnable() { public void run() {
+            for (int i = 0; i < edits.size(); i++) {
+                try { infoVals[i] = Integer.parseInt(edits.get(i).getText().toString().trim().replace("$", ""), 16); } catch (Exception ignore) {}
+            }
+            try { infoIdx = Math.max(0, Integer.parseInt(eIdx.getText().toString().trim())); } catch (Exception ignore) {}
+        } };
+        new AlertDialog.Builder(this).setTitle("Datos del nivel" + (infoName != null ? ": " + infoName : "")).setView(sv)
+            .setPositiveButton("Aplicar al mapa", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
+                collect.run(); LevelInfo.apply(infoFmt, infoVals, lv); view.invalidate();
+                toast("Aplicado: el rectángulo celeste son los límites y la cruz verde el inicio");
+            } })
+            .setNeutralButton("Guardar archivo", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
+                collect.run();
+                LevelInfo.Fmt f = LevelInfo.FORMATS[infoFmt];
+                int need = (infoIdx + 1) * f.size();
+                byte[] out = infoFile != null ? java.util.Arrays.copyOf(infoFile, Math.max(infoFile.length, need)) : new byte[need];
+                LevelInfo.write(f, infoVals, out, infoIdx * f.size());
+                infoOut = out;
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("application/octet-stream");
+                i.putExtra(Intent.EXTRA_TITLE, infoName != null ? infoName : "datos_nivel.bin");
+                startActivityForResult(i, REQ_INFO_SAVE);
+            } })
+            .setNegativeButton("Cerrar", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) { collect.run(); } }).show();
+    }
 
     /** Carga un archivo de paleta del disassembly: 128 bytes = 4 líneas, 96 bytes = líneas 1-3 (paleta de zona de S1/S2); el resto (una línea suelta, cuadros de ciclo…) pregunta el destino. */
     void loadPalFile(final byte[] d, String name) {
@@ -896,6 +1158,10 @@ public class LevelActivity extends Activity {
             if ((d[i] & 255) != nv) { d[i] = (byte) nv; dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate(); }
         } else if (tool == LevelView.PICK) {
             select(lv.s1() ? d[i] & 0x7F : d[i] & 0xFF);
+        } else if (tool == LevelView.FILL) {
+            floodFill(cx, cy);
+        } else if (tool == LevelView.PASTE) {
+            pasteAt(cx, cy);
         }
         updateStatus();
     }
@@ -966,6 +1232,7 @@ public class LevelActivity extends Activity {
 
     void entDown(float x, float y) {
         int tool = view.tool;
+        if (tool == LevelView.START) { setStart(x, y); return; }
         float rad = 14 + 6 / Math.max(0.2f, view.scale);
         int bk = 0, bi = -1; float bd = rad * rad;
         for (int i = 0; i < lv.objs.size(); i++) {
@@ -993,6 +1260,7 @@ public class LevelActivity extends Activity {
     }
 
     void entDrag(float x, float y) {
+        if (view.tool == LevelView.START) { setStart(x, y); return; }
         int px = Math.max(0, (int) x), py = Math.max(0, (int) y);
         if (view.selKind == 1 && view.selIdx >= 0) { LevelData.Obj o = lv.objs.get(view.selIdx); o.x = px; o.y = py; dirty[OBJS] = true; }
         else if (view.selKind == 2 && view.selIdx >= 0) { LevelData.Ring r = lv.rings.get(view.selIdx); r.x = px; r.y = py; dirty[RINGS] = true; }
@@ -1061,7 +1329,7 @@ public class LevelActivity extends Activity {
     }
 
     void updateStatus() {
-        String[] tn = {"mover", "pintar", "gotero", "entidad", "añadir objeto", "añadir anillo", "loop", "goma"};
+        String[] tn = {"mover", "pintar", "gotero", "entidad", "añadir objeto", "añadir anillo", "loop", "goma", "selección", "balde", "pegar", "inicio"};
         status.setText(lv.numBlocks() + " bloques · " + lv.numChunks() + " chunks · " + rn.numTiles() + " baldosas · chunk activo " + selValue + (rom != null ? " · ROM " + hits.size() + " bloques" : "") + " · " + lv.objs.size() + " obj · " + lv.rings.size() + " anillos · modo " + tn[view.tool]);
     }
 }

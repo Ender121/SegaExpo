@@ -31,6 +31,8 @@ final class LevelData {
     int[] blocks = new int[0];        // 4 palabras por bloque
     int[] chunks = new int[0];        // chunkSide()² palabras por chunk
     int fgW, fgH, bgW, bgH;
+    int startX = -1, startY = -1;       // posición inicial (marcador en el mapa), -1 = sin definir
+    int[] bounds;                        // límites de cámara {izq, der, arriba, abajo} o null
     byte[] fg = new byte[0], bg = new byte[0];
     final List<Obj> objs = new ArrayList<Obj>();
     final List<Ring> rings = new ArrayList<Ring>();

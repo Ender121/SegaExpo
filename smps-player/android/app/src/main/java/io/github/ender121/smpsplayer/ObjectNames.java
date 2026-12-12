@@ -20,6 +20,7 @@ final class ObjectNames {
     private static String data(LevelData.Game g) {
         switch (g) {
             case S1: return ObjNamesS1.DATA;
+            case S2: return ObjNamesS2.DATA;
             default: return "";
         }
     }

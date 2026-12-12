@@ -274,4 +274,4 @@ El botón **Objetos ▸** del editor de niveles muestra los objetos con su nombr
 - **Catálogo**: elegís un objeto por nombre y se añade con la herramienta *+Objeto*; el editor de un objeto también tiene «Elegir del catálogo».
 - **Zona de nombres**: se cambia a mano (en Sonic 1 se pone sola al elegir un nivel de la lista *Niveles*).
 
-Juegos con catálogo: Sonic 1. (No dibuja los sprites del objeto, solo cuadro de color con nombre.)
+Juegos con catálogo: Sonic 1, Sonic 2. (No dibuja los sprites del objeto, solo cuadro de color con nombre.)

@@ -156,7 +156,13 @@ public class LevelActivity extends Activity {
         tools4.addView(btn("Rejilla", new View.OnClickListener() { public void onClick(View v) { view.grid = !view.grid; view.invalidate(); } }), wc());
         tools4.addView(tb("Inicio", LevelView.START), wc());
         tools4.addView(btn("Datos del nivel", new View.OnClickListener() { public void onClick(View v) { infoDialog(); } }), wc());
-        tools4.addView(btn("Colisión", new View.OnClickListener() { public void onClick(View v) { startActivity(new Intent(LevelActivity.this, CollisionActivity.class)); } }), wc());
+        tools4.addView(btn("Colisión ▸", new View.OnClickListener() { public void onClick(View v) { collisionMenu(); } }), wc());
+        tools4.addView(btn("Ver colisión", new View.OnClickListener() { public void onClick(View v) {
+            view.showCol = !view.showCol;
+            if (view.showCol && !CollisionData.hasIndex()) toast("Cargá el índice de colisión (Colisión ▸) para ver la capa");
+            view.invalidate(); } }), wc());
+        tools4.addView(tb("Col. gotero", LevelView.COLPICK), wc());
+        tools4.addView(tb("Col. pincel", LevelView.COLSET), wc());
         tsv.addView(tools4);
         root.addView(tsv);
 
@@ -167,6 +173,7 @@ public class LevelActivity extends Activity {
             public void drag(float x, float y) { entDrag(x, y); }
             public void up() {}
         };
+        view.colInfo = new LevelView.Info() { public void info(String m) { status.setText(m); } };
         view.onStroke = new Runnable() { public void run() { pushUndo(); } };
         view.onStrokeEnd = new Runnable() { public void run() { strokeEnd(); } };
         view.listener = new LevelView.Listener() { public void cell(int cx, int cy, int tool) { onCell(cx, cy, tool); } };
@@ -498,6 +505,63 @@ public class LevelActivity extends Activity {
     java.util.List<RomLevels.Level> levels;
 
     java.util.List<RomPalettes.Pal> romPals;
+
+    // =====================================================================
+    // Colisión dentro del editor de niveles
+    // =====================================================================
+    @Override protected void onResume() {
+        super.onResume();
+        if (view != null) view.invalidate();
+    }
+
+    void collisionMenu() {
+        final String[] it = {"Abrir alturas (array 1)…", "Abrir ángulos…", "Abrir índice bloque → colisión…", "Leer de la ROM…", "Editor de baldosas / guardar archivos"};
+        new AlertDialog.Builder(this).setTitle("Colisión").setItems(it, new android.content.DialogInterface.OnClickListener() {
+            public void onClick(android.content.DialogInterface d, int w) {
+                if (w == 3) { collisionFromRom(); return; }
+                Intent i = new Intent(LevelActivity.this, CollisionActivity.class);
+                if (w < 3) i.putExtra("open", w + 1);
+                startActivity(i);
+            }
+        }).show();
+    }
+
+    void collisionFromRom() {
+        if (rom == null) { toast("Primero abrí una ROM"); return; }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(24, 8, 24, 0);
+        final EditText eh = new EditText(this), ea = new EditText(this), ei = new EditText(this), en = new EditText(this);
+        for (EditText e : new EditText[] {eh, ea, ei}) e.setSingleLine(true);
+        en.setInputType(android.text.InputType.TYPE_CLASS_NUMBER); en.setText("256");
+        String[] lb = {"Alturas (array 1, 4096 bytes) – dirección hex", "Ángulos (256 bytes) – dirección hex, vacío = no cargar", "Índice de bloques – dirección hex, vacío = no cargar", "Cantidad de bloques del índice"};
+        EditText[] es = {eh, ea, ei, en};
+        for (int i = 0; i < 4; i++) { TextView t = new TextView(this); t.setText(lb[i]); box.addView(t); box.addView(es[i]); }
+        new AlertDialog.Builder(this).setTitle("Colisión desde la ROM").setView(box)
+            .setPositiveButton("Cargar", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
+                try {
+                    String sh = eh.getText().toString().trim(), sa = ea.getText().toString().trim(), si = ei.getText().toString().trim();
+                    if (!sh.isEmpty()) {
+                        int o = Integer.parseInt(sh.replace("$", "").replace("0x", ""), 16);
+                        if (o < 0 || o + 4096 > rom.length) throw new Exception("alturas fuera de la ROM");
+                        CollisionData.heights = java.util.Arrays.copyOfRange(rom, o, o + 4096);
+                    }
+                    if (!sa.isEmpty()) {
+                        int o = Integer.parseInt(sa.replace("$", "").replace("0x", ""), 16);
+                        if (o < 0 || o + 256 > rom.length) throw new Exception("ángulos fuera de la ROM");
+                        CollisionData.angles = java.util.Arrays.copyOfRange(rom, o, o + 256);
+                    }
+                    if (!si.isEmpty()) {
+                        int o = Integer.parseInt(si.replace("$", "").replace("0x", ""), 16);
+                        int n = Math.max(1, Integer.parseInt(en.getText().toString().trim()));
+                        if (o < 0 || o + n > rom.length) throw new Exception("índice fuera de la ROM");
+                        CollisionData.index = java.util.Arrays.copyOfRange(rom, o, o + n);
+                    }
+                    view.showCol = true; view.invalidate();
+                    toast("Colisión cargada de la ROM");
+                } catch (Exception e) { toast("Error: " + e.getMessage()); }
+            } }).setNegativeButton("Cancelar", null).show();
+    }
 
     // =====================================================================
     // Herramientas del layout: deshacer, selección, copiar/pegar, rellenar
@@ -1329,7 +1393,7 @@ public class LevelActivity extends Activity {
     }
 
     void updateStatus() {
-        String[] tn = {"mover", "pintar", "gotero", "entidad", "añadir objeto", "añadir anillo", "loop", "goma", "selección", "balde", "pegar", "inicio"};
+        String[] tn = {"mover", "pintar", "gotero", "entidad", "añadir objeto", "añadir anillo", "loop", "goma", "selección", "balde", "pegar", "inicio", "colisión (pincel)", "colisión (gotero)"};
         status.setText(lv.numBlocks() + " bloques · " + lv.numChunks() + " chunks · " + rn.numTiles() + " baldosas · chunk activo " + selValue + (rom != null ? " · ROM " + hits.size() + " bloques" : "") + " · " + lv.objs.size() + " obj · " + lv.rings.size() + " anillos · modo " + tn[view.tool]);
     }
 }

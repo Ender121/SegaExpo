@@ -47,6 +47,8 @@ public class CollisionActivity extends Activity {
     // ---------------------------------------------------------------- UI
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        heights = CollisionData.heights; angles = CollisionData.angles; index = CollisionData.index; sel = CollisionData.sel; blockNo = CollisionData.block;
+        if (index.length == 0) index = new byte[0x300];
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
 
@@ -131,6 +133,8 @@ public class CollisionActivity extends Activity {
             grid.requestLayout(); edit.requestLayout();
         } });
         refresh();
+        int ao = getIntent().getIntExtra("open", 0);
+        if (ao != 0) pick(ao);
     }
 
     private Button btn(String t, View.OnClickListener l) {
@@ -142,6 +146,7 @@ public class CollisionActivity extends Activity {
     void toast(String m) { Toast.makeText(this, m, Toast.LENGTH_SHORT).show(); }
 
     void refresh() {
+        CollisionData.heights = heights; CollisionData.angles = angles; CollisionData.index = index; CollisionData.sel = sel; CollisionData.block = blockNo;
         info.setText("Baldosa " + sel + " ($" + Integer.toHexString(sel).toUpperCase() + ")  ·  ángulo $" + Integer.toHexString(angles[sel] & 255).toUpperCase()
             + "  ·  alturas: " + heightsText(sel));
         eAngle.setText(Integer.toHexString(angles[sel] & 255).toUpperCase());
@@ -216,7 +221,8 @@ public class CollisionActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
-        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        boolean auto = getIntent().getIntExtra("open", 0) != 0 && req < REQ_SH;
+        if (res != RESULT_OK || data == null || data.getData() == null) { if (auto) finish(); return; }
         Uri u = data.getData();
         try {
             if (req >= REQ_SH) {
@@ -240,6 +246,7 @@ public class CollisionActivity extends Activity {
             }
             undo.clear();
             refresh();
+            if (auto) finish();
         } catch (Exception e) { toast("Error: " + e.getMessage()); }
     }
 

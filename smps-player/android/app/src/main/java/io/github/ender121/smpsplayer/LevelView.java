@@ -12,7 +12,7 @@ import android.view.View;
 
 /** Muestra y edita el layout (FG o BG) de un nivel: zoom con pellizco, arrastre y pintado de chunks. */
 final class LevelView extends View {
-    static final int PAN = 0, PAINT = 1, PICK = 2, ENT_SEL = 3, ENT_OBJ = 4, ENT_RING = 5, LOOP = 6, ERASE = 7, SELECT = 8, FILL = 9, PASTE = 10, START = 11;
+    static final int PAN = 0, PAINT = 1, PICK = 2, ENT_SEL = 3, ENT_OBJ = 4, ENT_RING = 5, LOOP = 6, ERASE = 7, SELECT = 8, FILL = 9, PASTE = 10, START = 11, COLSET = 12, COLPICK = 13;
     interface EntListener { void down(float lx, float ly); void drag(float lx, float ly); void up(); }
     EntListener ent;
     int selKind, selIdx = -1;          // 0 nada, 1 objeto, 2 anillo
@@ -25,6 +25,9 @@ final class LevelView extends View {
     int tool = PAN;
     Listener listener;
     Runnable onStroke, onStrokeEnd;
+    boolean showCol;
+    interface Info { void info(String s); }
+    Info colInfo;
     int sx0 = -1, sy0, sx1, sy1;      // selección rectangular en celdas (sx0 < 0 = ninguna)
     private int ancX, ancY;
     float scale = 0.5f, ox = 0, oy = 0;
@@ -100,6 +103,7 @@ final class LevelView extends View {
             for (int x = x0; x <= x1 + 1; x++) cv.drawLine(ox + x * cs, oy + y0 * cs, ox + x * cs, oy + (y1 + 1) * cs, line);
             for (int y = y0; y <= y1 + 1; y++) cv.drawLine(ox + x0 * cs, oy + y * cs, ox + (x1 + 1) * cs, oy + y * cs, line);
         }
+        if (showCol) drawCollision(cv, x0, y0, x1, y1);
         drawOverlay(cv);
         drawEntities(cv);
     }
@@ -172,11 +176,13 @@ final class LevelView extends View {
                 if (tool == SELECT) {
                     int[] c0 = cellAt(e.getX(), e.getY());
                     ancX = c0[0]; ancY = c0[1]; sx0 = sx1 = ancX; sy0 = sy1 = ancY; invalidate();
-                } else if (tool == PAINT || tool == PICK || tool == LOOP || tool == ERASE || tool == FILL || tool == PASTE) hit(e.getX(), e.getY());
+                } else if (tool == COLSET || tool == COLPICK) colTap(e.getX(), e.getY(), tool == COLSET);
+                else if (tool == PAINT || tool == PICK || tool == LOOP || tool == ERASE || tool == FILL || tool == PASTE) hit(e.getX(), e.getY());
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (scaling) { lx = e.getX(); ly = e.getY(); return true; }
                 if (tool == PAN) { ox += e.getX() - lx; oy += e.getY() - ly; lx = e.getX(); ly = e.getY(); invalidate(); }
+                else if (tool == COLSET) colTap(e.getX(), e.getY(), true);
                 else if (tool == PAINT || tool == LOOP || tool == ERASE) hit(e.getX(), e.getY());
                 else if (tool == SELECT) { int[] c1 = cellAt(e.getX(), e.getY()); sx0 = ancX; sy0 = ancY; sx1 = c1[0]; sy1 = c1[1]; invalidate(); }
                 return true;
@@ -187,6 +193,86 @@ final class LevelView extends View {
                 return true;
         }
         return true;
+    }
+
+    /** Palabra de chunk (bloque + flips + solidez) bajo un punto del nivel, o -1. */
+    private int blockWordAt(float lx, float ly) {
+        int cp = lv.chunkPx();
+        int cx = (int) Math.floor(lx / cp), cy = (int) Math.floor(ly / cp);
+        if (cx < 0 || cy < 0 || cx >= pw() || cy >= ph()) return -1;
+        int ch = chunkOf(data()[cy * pw() + cx] & 255);
+        if (ch < 0 || ch >= lv.numChunks()) return -1;
+        int side = lv.chunkSide();
+        int bx = (int) ((lx - cx * cp) / 16), by = (int) ((ly - cy * cp) / 16);
+        if (bx >= side || by >= side) return -1;
+        return lv.chunks[ch * lv.chunkWords() + by * side + bx];
+    }
+
+    /** Gotero / pincel de colisión: usa o fija la baldosa de colisión del bloque tocado. */
+    private void colTap(float sx, float sy, boolean set) {
+        int w = blockWordAt(toLevelX(sx), toLevelY(sy));
+        if (w < 0) return;
+        int blk = w & 0x3FF;
+        if (set) {
+            CollisionData.setIndex(blk, CollisionData.sel);
+            if (colInfo != null) colInfo.info("Bloque " + blk + " → colisión " + CollisionData.sel);
+        } else {
+            int t = CollisionData.tileOf(blk);
+            if (t >= 0) CollisionData.sel = t;
+            CollisionData.block = blk;
+            if (colInfo != null) colInfo.info("Bloque " + blk + " tiene la colisión " + (t < 0 ? "(sin índice)" : String.valueOf(t)) + (t >= 0 ? " (elegida)" : ""));
+        }
+        invalidate();
+    }
+
+    /** Dibuja la colisión de un bloque sobre el mapa (altura de cada columna, con los flips del bloque). */
+    private void drawColBlock(Canvas cv, int word, float bx, float by, float bs, Paint q) {
+        int blk = word & 0x3FF;
+        int t = CollisionData.tileOf(blk);
+        if (t < 0) return;
+        boolean s1 = lv.s1();
+        int sol = s1 ? (word & 0x6000) : (word & 0x3000);
+        if (sol == 0) return;
+        boolean top = s1 ? (word & 0x2000) != 0 : (word & 0x1000) != 0;
+        boolean side = s1 ? (word & 0x4000) != 0 : (word & 0x2000) != 0;
+        q.setColor(top && side ? 0x9000E5FF : top ? 0x9000FF60 : 0x90FF9000);
+        boolean fx = (word & lv.chunkFlipXMask()) != 0, fy = (word & lv.chunkFlipYMask()) != 0;
+        float px = bs / 16f;
+        for (int x = 0; x < 16; x++) {
+            int v = CollisionData.heights[t * 16 + x];
+            if (v == 0) continue;
+            boolean fromBottom = v > 0;
+            int n = Math.abs(v);
+            if (fy) fromBottom = !fromBottom;
+            int col = fx ? 15 - x : x;
+            float l = bx + col * px, r = l + px;
+            float tp = fromBottom ? by + (16 - n) * px : by, bt = fromBottom ? by + bs : by + n * px;
+            cv.drawRect(l, tp, r, bt, q);
+        }
+    }
+
+    private void drawCollision(Canvas cv, int x0, int y0, int x1, int y1) {
+        if (!CollisionData.hasIndex() || scale < 0.4f) return;
+        Paint q = new Paint();
+        q.setStyle(Paint.Style.FILL);
+        int cp = lv.chunkPx(), side = lv.chunkSide(), w = pw();
+        float cs = cp * scale, bs = 16 * scale;
+        byte[] d = data();
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++) {
+                int ch = chunkOf(d[y * w + x] & 255);
+                if (ch < 0 || ch >= lv.numChunks()) continue;
+                int base = ch * lv.chunkWords();
+                for (int by = 0; by < side; by++) {
+                    float oyb = oy + y * cs + by * bs;
+                    if (oyb > getHeight() || oyb + bs < 0) continue;
+                    for (int bx = 0; bx < side; bx++) {
+                        float oxb = ox + x * cs + bx * bs;
+                        if (oxb > getWidth() || oxb + bs < 0) continue;
+                        drawColBlock(cv, lv.chunks[base + by * side + bx], oxb, oyb, bs, q);
+                    }
+                }
+            }
     }
 
     private int[] cellAt(float sx, float sy) {

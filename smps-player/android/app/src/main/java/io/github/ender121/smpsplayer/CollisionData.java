@@ -1,0 +1,21 @@
+package io.github.ender121.smpsplayer;
+
+/** Datos de colisión compartidos entre el editor de niveles (capa sobre el mapa) y la pantalla de colisión. */
+final class CollisionData {
+    static byte[] heights = new byte[4096];    // 256 baldosas × 16 columnas con signo
+    static byte[] angles = new byte[256];
+    static byte[] index = new byte[0];         // un byte por bloque 16×16 (vacío = sin cargar)
+    static int sel = 1;                        // baldosa elegida
+    static int block = 0;                      // bloque mostrado en la pantalla de colisión
+
+    static boolean hasIndex() { return index.length > 0; }
+
+    /** Baldosa de colisión del bloque, o -1 si no hay índice o está fuera. */
+    static int tileOf(int blockIdx) { return blockIdx >= 0 && blockIdx < index.length ? index[blockIdx] & 255 : -1; }
+
+    static void setIndex(int blockIdx, int tile) {
+        if (blockIdx < 0) return;
+        if (blockIdx >= index.length) index = java.util.Arrays.copyOf(index, blockIdx + 1);
+        index[blockIdx] = (byte) tile;
+    }
+}

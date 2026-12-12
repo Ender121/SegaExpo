@@ -21,6 +21,7 @@ final class ObjectNames {
         switch (g) {
             case S1: return ObjNamesS1.DATA;
             case S2: return ObjNamesS2.DATA;
+            case S3K: return ObjNamesS3K.DATA;
             default: return "";
         }
     }

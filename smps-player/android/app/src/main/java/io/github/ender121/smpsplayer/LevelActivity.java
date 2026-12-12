@@ -169,6 +169,7 @@ public class LevelActivity extends Activity {
 
         view = new LevelView(this);
         view.lv = lv; view.rn = rn;
+        view.startMove = new LevelView.StartMove() { public void move(float x, float y) { setStart(x, y); } };
         view.ent = new LevelView.EntListener() {
             public void down(float x, float y) { entDown(x, y); }
             public void drag(float x, float y) { entDrag(x, y); }

@@ -175,9 +175,29 @@ final class LevelView extends View {
     float toLevelX(float sx) { return (sx - ox) / scale; }
     float toLevelY(float sy) { return (sy - oy) / scale; }
 
+    interface StartMove { void move(float x, float y); }
+    StartMove startMove;
+    private boolean dragStart;
+
+    private boolean nearStart(float sx, float sy) {
+        if (lv.startX < 0 || lv.startY < 0) return false;
+        float x = ox + lv.startX * scale, y = oy + lv.startY * scale;
+        float d = 40 * getResources().getDisplayMetrics().density;
+        return Math.abs(sx - x) < d && Math.abs(sy - y) < d;
+    }
+
     @Override public boolean onTouchEvent(MotionEvent e) {
         sg.onTouchEvent(e);
-        if (sg.isInProgress() || e.getPointerCount() > 1) { scaling = true; return true; }
+        if (sg.isInProgress() || e.getPointerCount() > 1) { scaling = true; dragStart = false; return true; }
+        if (startMove != null && tool == PAN) {
+            int a0 = e.getActionMasked();
+            if (a0 == MotionEvent.ACTION_DOWN && !scaling && nearStart(e.getX(), e.getY())) dragStart = true;
+            if (dragStart) {
+                if (a0 == MotionEvent.ACTION_DOWN || a0 == MotionEvent.ACTION_MOVE) startMove.move(toLevelX(e.getX()), toLevelY(e.getY()));
+                else if (a0 == MotionEvent.ACTION_UP || a0 == MotionEvent.ACTION_CANCEL) dragStart = false;
+                return true;
+            }
+        }
         if ((tool >= ENT_SEL && tool <= ENT_RING || tool == START) && ent != null) {
             int a = e.getActionMasked();
             if (scaling) { if (a == MotionEvent.ACTION_UP) scaling = false; return true; }

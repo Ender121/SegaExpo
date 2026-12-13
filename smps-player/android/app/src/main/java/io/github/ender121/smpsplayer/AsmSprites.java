@@ -216,6 +216,36 @@ final class AsmSprites {
         return out;
     }
 
+    // ---------- DPLC ----------
+    /** Por cuadro: pares {baldosa inicial en el arte, cantidad}. */
+    static List<int[][]> parseDplc(String text) {
+        Map<String, Integer> sym = baseSyms();
+        List<Ln> ls = lines(text, sym);
+        List<Table> ts = tables(ls);
+        if (ts.isEmpty()) return null;
+        Table t = ts.get(0);
+        Map<String, List<int[]>> bodies = new HashMap<String, List<int[]>>();
+        String lastGlobal = "", cur = null; List<int[]> es = null;
+        for (Ln l : ls) {
+            if (!l.label.isEmpty()) {
+                String key = scope(l.label, lastGlobal);
+                if (!l.label.startsWith(".")) lastGlobal = l.label;
+                if (l.label.endsWith("_End") || l.label.endsWith("_end")) cur = null;
+                else { cur = key; es = new ArrayList<int[]>(); bodies.put(cur, es); }
+            }
+            if (cur != null && l.op.equalsIgnoreCase("dplcEntry")) {
+                List<String> a = split(l.args);
+                if (a.size() >= 2) es.add(new int[] {(int) eval(a.get(1), sym) & 0xFFF, (int) Math.max(1, Math.min(16, eval(a.get(0), sym)))});
+            }
+        }
+        List<int[][]> out = new ArrayList<int[][]>();
+        for (String e : t.entries) {
+            List<int[]> b = bodies.get(e);
+            out.add(b == null ? new int[0][] : b.toArray(new int[0][]));
+        }
+        return out;
+    }
+
     // ---------- animaciones ----------
     /** Cada animación: [velocidad, cuadros…] (con XFLIP/YFLIP en los cuadros que lo piden). */
     static List<int[]> parseAnims(String text) {

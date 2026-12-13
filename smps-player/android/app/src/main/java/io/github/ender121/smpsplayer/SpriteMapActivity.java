@@ -179,7 +179,12 @@ public class SpriteMapActivity extends Activity {
                 cur = 0; selPiece = -1; dirty = false;
                 toast(frames.size() + " cuadros");
             } else if (req == REQ_DPLC) {
-                if (!parseDplc(readAll(u))) throw new Exception("DPLC no válido");
+                byte[] fd = readAll(u);
+                if (AsmSprites.looksAsm(fd, displayName(u))) {
+                    List<int[][]> dd = AsmSprites.parseDplc(new String(fd, "ISO-8859-1"));
+                    if (dd == null || dd.isEmpty()) throw new Exception("no encontré una tabla DPLC en ese .asm");
+                    dplc = dd;
+                } else if (!parseDplc(fd)) throw new Exception("DPLC no válido");
                 toast("DPLC cargado (" + dplc.size() + " cuadros)");
             } else if (req == REQ_ANIM) {
                 byte[] f = readAll(u);

@@ -222,6 +222,7 @@ public class LevelActivity extends Activity {
         lv = new LevelData(g);
         rn = new LevelRenderer(lv);
         view.lv = lv; view.rn = rn; view.bgPlane = false;
+        view.romBytes = rom; loadSprites();
         planeBtn.setText("Plano: FG");
         for (int i = 0; i < 3; i++) segs.get(i).clear();
         undoS.clear(); redoS.clear();
@@ -483,6 +484,7 @@ public class LevelActivity extends Activity {
     // =====================================================================
     void openRom(final Uri u) throws Exception {
         rom = readAll(u);
+        view.romBytes = rom; loadSprites();
         romName = displayName(u);
         hits.clear();
         levels = null; layoutHits = null; romPals = null;
@@ -517,20 +519,100 @@ public class LevelActivity extends Activity {
         return (n != null ? n : "Obj") + " ($" + String.format("%02X", o.id) + ")";
     }
 
+    final ObjSprites sprites = new ObjSprites();
+
+    String sprKey() { return "spr_" + lv.game; }
+
+    void loadSprites() {
+        view.sprites = sprites;
+        sprites.load(getSharedPreferences("objspr", MODE_PRIVATE).getString(sprKey(), ""));
+    }
+
+    void saveSprites() {
+        getSharedPreferences("objspr", MODE_PRIVATE).edit().putString(sprKey(), sprites.serialize()).apply();
+        view.invalidate();
+    }
+
+    void spritesMenu() {
+        if (rom == null) { toast("Primero abrí la ROM (botón «Abrir ROM»): el arte y los mapeos se leen de ahí"); return; }
+        final java.util.List<Integer> ids = new java.util.ArrayList<Integer>(sprites.defs.keySet());
+        java.util.Collections.sort(ids);
+        String[] it = new String[ids.size() + 1];
+        it[0] = "+ Definir gráfico de un objeto";
+        for (int i = 0; i < ids.size(); i++) {
+            ObjSprites.Def d = sprites.defs.get(ids.get(i));
+            String n = ObjectNames.name(lv.game, objZone, d.id);
+            it[i + 1] = String.format("$%02X %s — arte $%X, mapeo $%X, cuadro %d", d.id, n == null ? "" : n, d.artOff, d.mapOff, d.frame);
+        }
+        new AlertDialog.Builder(this).setTitle("Gráficos de objetos").setItems(it, new android.content.DialogInterface.OnClickListener() {
+            public void onClick(android.content.DialogInterface dd, int w) { spriteEdit(w == 0 ? null : sprites.defs.get(ids.get(w - 1))); }
+        }).setNegativeButton("Cerrar", null).show();
+    }
+
+    private android.widget.EditText hexField(android.widget.LinearLayout box, String label, String val) {
+        android.widget.TextView t = new android.widget.TextView(this); t.setText(label); box.addView(t);
+        android.widget.EditText e = new android.widget.EditText(this); e.setSingleLine(true); e.setText(val); box.addView(e);
+        return e;
+    }
+
+    void spriteEdit(final ObjSprites.Def old) {
+        final android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL); box.setPadding(24, 8, 24, 8);
+        final android.widget.EditText fId = hexField(box, "ID del objeto (hex)", old == null ? String.format("%02X", newId) : String.format("%X", old.id));
+        final android.widget.EditText fArt = hexField(box, "Dirección del arte en la ROM (hex)", old == null ? "" : Integer.toHexString(old.artOff).toUpperCase());
+        final android.widget.Spinner sFmt = new android.widget.Spinner(this);
+        sFmt.setAdapter(new android.widget.ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, GfxCodec.NAMES));
+        sFmt.setSelection(old == null ? GfxCodec.NEM : old.artFmt);
+        box.addView(sFmt);
+        final android.widget.EditText fFirst = hexField(box, "Primera baldosa del arte en VRAM (hex; las piezas usan baldosa − este valor)", old == null ? "0" : Integer.toHexString(old.firstTile).toUpperCase());
+        final android.widget.EditText fMap = hexField(box, "Dirección de la tabla de mapeos (hex)", old == null ? "" : Integer.toHexString(old.mapOff).toUpperCase());
+        final android.widget.EditText fFrame = hexField(box, "Cuadro (decimal)", old == null ? "0" : String.valueOf(old.frame));
+        final android.widget.Spinner sMap = new android.widget.Spinner(this);
+        sMap.setAdapter(new android.widget.ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, ObjSprites.MAPFMT));
+        sMap.setSelection(old != null ? old.mapFmt : lv.game == LevelData.Game.S1 ? 0 : lv.game == LevelData.Game.S2 ? 1 : 2);
+        box.addView(sMap);
+        final android.widget.EditText fPal = hexField(box, "Paleta forzada 0-3 (-1 = la de cada pieza)", old == null ? "-1" : String.valueOf(old.pal));
+        android.app.AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Gráfico de objeto").setView(new android.widget.ScrollView(this) {{ addView(box); }});
+        b.setPositiveButton("Guardar", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface dd, int w) {
+            try {
+                ObjSprites.Def d = new ObjSprites.Def();
+                d.id = Integer.parseInt(fId.getText().toString().trim(), 16);
+                d.artOff = Integer.parseInt(fArt.getText().toString().trim(), 16);
+                d.artFmt = sFmt.getSelectedItemPosition();
+                d.firstTile = Integer.parseInt(fFirst.getText().toString().trim(), 16);
+                d.mapOff = Integer.parseInt(fMap.getText().toString().trim(), 16);
+                d.frame = Integer.parseInt(fFrame.getText().toString().trim());
+                d.mapFmt = sMap.getSelectedItemPosition();
+                d.pal = Integer.parseInt(fPal.getText().toString().trim());
+                if (!ObjSprites.prepare(d, rom) || !ObjSprites.render(d, rom, rn.pal)) { toast("No se pudo dibujar: revisá las direcciones y el formato"); return; }
+                if (old != null) sprites.defs.remove(old.id);
+                sprites.defs.put(d.id, d);
+                saveSprites();
+                toast("Gráfico del objeto $" + Integer.toHexString(d.id).toUpperCase() + " listo");
+            } catch (NumberFormatException ex) { toast("Hay un número mal escrito"); }
+        } });
+        if (old != null) b.setNeutralButton("Quitar", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface dd, int w) {
+            sprites.defs.remove(old.id); saveSprites();
+        } });
+        b.setNegativeButton("Cancelar", null).show();
+    }
+
     void objectsMenu() {
         final boolean has = ObjectNames.has(lv.game);
         final String[] it = {
             "Zona de nombres: " + (objZone == null ? "(común)" : objZone),
             view.showNames ? "Ocultar nombres en el mapa" : "Mostrar nombres en el mapa",
             "Objetos de este nivel (" + lv.objs.size() + ")",
-            "Catálogo: elegir objeto para «+Objeto»"
+            "Catálogo: elegir objeto para «+Objeto»",
+            "Gráficos de objetos (" + sprites.defs.size() + ")…"
         };
         new AlertDialog.Builder(this).setTitle("Objetos" + (has ? "" : " (sin catálogo de nombres para este juego)")).setItems(it, new android.content.DialogInterface.OnClickListener() {
             public void onClick(android.content.DialogInterface d, int w) {
                 if (w == 0) pickObjZone();
                 else if (w == 1) { view.showNames = !view.showNames; view.invalidate(); }
                 else if (w == 2) objectList();
-                else objectCatalog();
+                else if (w == 3) objectCatalog();
+                else spritesMenu();
             }
         }).show();
     }

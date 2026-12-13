@@ -28,6 +28,7 @@ final class LevelView extends View {
     boolean showCol, showNames;
     interface Names { String name(int id); }
     Names names;
+    ObjSprites sprites; byte[] romBytes;
     interface Info { void info(String s); }
     Info colInfo;
     int sx0 = -1, sy0, sx1, sy1;      // selección rectangular en celdas (sx0 < 0 = ninguna)
@@ -134,6 +135,8 @@ final class LevelView extends View {
         }
     }
 
+    private final Rect dstR = new Rect();
+
     private void drawEntities(Canvas cv) {
         if (lv == null) return;
         Paint q = new Paint();
@@ -148,12 +151,24 @@ final class LevelView extends View {
         for (int i = 0; i < lv.objs.size(); i++) {
             LevelData.Obj o = lv.objs.get(i);
             float x = ox + o.x * scale, y = oy + o.y * scale, h = Math.max(4, 8 * scale);
+            ObjSprites.Def sd = sprites == null ? null : sprites.get(o.id, romBytes, rn.pal);
+            if (sd != null) {
+                float bx = x + sd.ox * scale, by = y + sd.oy * scale;
+                dstR.set((int) bx, (int) by, (int) (bx + sd.bmp.getWidth() * scale), (int) (by + sd.bmp.getHeight() * scale));
+                Paint bp = new Paint(); bp.setFilterBitmap(false);
+                cv.drawBitmap(sd.bmp, null, dstR, bp);
+                q.setStyle(Paint.Style.STROKE); q.setStrokeWidth(selKind == 1 && selIdx == i ? 4 : 1);
+                q.setColor(selKind == 1 && selIdx == i ? 0xFFFFFFFF : 0x55000000);
+                cv.drawRect(dstR, q);
+                q.setTextSize(Math.max(10, 9 * scale * 2));
+            } else {
             q.setStyle(Paint.Style.FILL); q.setColor(0xAA000000 | objColor(o.id));
             cv.drawRect(x - h, y - h, x + h, y + h, q);
             q.setStyle(Paint.Style.STROKE); q.setStrokeWidth(selKind == 1 && selIdx == i ? 4 : 1.5f);
             q.setColor(selKind == 1 && selIdx == i ? 0xFFFFFFFF : 0xFF000000);
             cv.drawRect(x - h, y - h, x + h, y + h, q);
             if (scale > 0.35f) { q.setStyle(Paint.Style.FILL); q.setColor(0xFFFFFFFF); cv.drawText(Integer.toHexString(o.id).toUpperCase(), x - h + 2, y + 4, q); }
+            }
             if (showNames && names != null && scale > 0.3f) {
                 String nm = names.name(o.id);
                 if (nm != null) {

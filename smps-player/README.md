@@ -275,3 +275,6 @@ El botón **Objetos ▸** del editor de niveles muestra los objetos con su nombr
 - **Zona de nombres**: se cambia a mano (en Sonic 1 se pone sola al elegir un nivel de la lista *Niveles*).
 
 Juegos con catálogo: Sonic 1, Sonic 2, Sonic 3&K (las IDs de S3 y de S&K pueden no coincidir en algunas zonas; elegí la zona), Sonic CD (solo los 11 objetos de las definiciones de Palmtree Panic 1 de SonLVL). (No dibuja los sprites del objeto, solo cuadro de color con nombre.)
+
+### Gráficos de objetos
+En «Objetos ▸ → Gráficos de objetos…» se define, por ID de objeto, dónde está su arte en la ROM (dirección + formato), la tabla de mapeos y el cuadro (mapeos de S1, S2 o S3&K). El mapa dibuja entonces el sprite real (con la paleta del editor) en vez de la caja de color. Las definiciones se guardan por juego. Requiere abrir la ROM.

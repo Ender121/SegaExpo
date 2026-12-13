@@ -55,6 +55,7 @@ public class SpriteMapActivity extends Activity {
     private int cur, selPiece = -1;
     private boolean dirty;
     private List<int[]> anims = new ArrayList<int[]>();   // [velocidad, cuadros...]
+    private boolean saveAsm;
     private int[] seq = new int[0];
     private int seqSpeed = 7;
 
@@ -173,6 +174,7 @@ public class SpriteMapActivity extends Activity {
             } else if (req == REQ_MAP) {
                 byte[] f = readAll(u);
                 mapName = displayName(u);
+                if (AsmSprites.looksAsm(f, mapName)) { asmMaps(new String(f, "ISO-8859-1")); return; }
                 if (!parseMap(f)) throw new Exception("no parece un archivo de mapeos de ese formato");
                 cur = 0; selPiece = -1; dirty = false;
                 toast(frames.size() + " cuadros");
@@ -180,10 +182,15 @@ public class SpriteMapActivity extends Activity {
                 if (!parseDplc(readAll(u))) throw new Exception("DPLC no válido");
                 toast("DPLC cargado (" + dplc.size() + " cuadros)");
             } else if (req == REQ_ANIM) {
-                if (!parseAnims(readAll(u))) throw new Exception("archivo de animaciones no válido");
+                byte[] f = readAll(u);
+                if (AsmSprites.looksAsm(f, displayName(u))) {
+                    List<int[]> an = AsmSprites.parseAnims(new String(f, "ISO-8859-1"));
+                    if (an == null || an.isEmpty()) throw new Exception("no encontré una tabla de animaciones en ese .asm");
+                    anims = an;
+                } else if (!parseAnims(f)) throw new Exception("archivo de animaciones no válido");
                 animPicker();
             } else if (req == REQ_SAVE) {
-                byte[] out = buildMap();
+                byte[] out = saveAsm ? AsmSprites.buildMapsAsm(frames, "Map_" + mapName.replaceFirst("\\.[^.]*$", "").replaceAll("[^A-Za-z0-9_]", "_")).getBytes("ISO-8859-1") : buildMap();
                 OutputStream os = getContentResolver().openOutputStream(u, "wt");
                 if (os == null) throw new Exception("no se pudo escribir");
                 try { os.write(out); } finally { os.close(); }
@@ -191,6 +198,23 @@ public class SpriteMapActivity extends Activity {
                 toast("Guardado (" + out.length + " bytes)");
             }
         } catch (Exception e) { toast("Error: " + e.getMessage()); }
+        refresh();
+    }
+
+    private void asmMaps(final String text) {
+        final List<String> names = AsmSprites.tableNames(text);
+        if (names.isEmpty()) { toast("No encontré una tabla de mapeos (mappingsTable) en ese .asm"); return; }
+        if (names.size() == 1) { applyAsmMaps(text, 0); return; }
+        new AlertDialog.Builder(this).setTitle("Elegir tabla de mapeos").setItems(names.toArray(new String[0]), new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface d, int w) { applyAsmMaps(text, w); } }).show();
+    }
+
+    private void applyAsmMaps(String text, int idx) {
+        List<List<Piece>> m = AsmSprites.parseMaps(text, idx);
+        if (m == null || m.isEmpty()) { toast("No pude leer los mapeos de ese .asm"); return; }
+        frames.clear(); frames.addAll(m);
+        cur = 0; selPiece = -1; dirty = false; dplc = null;
+        toast(frames.size() + " cuadros (ASM). Las baldosas se cuentan desde la primera del arte: ajustá «Baldosa 1ª…» si hace falta.");
         refresh();
     }
 
@@ -423,10 +447,13 @@ public class SpriteMapActivity extends Activity {
     private void save() {
         if (frames.isEmpty()) { toast("No hay mapeos"); return; }
         if (dplc != null && dirty) toast("Ojo: el DPLC no se modifica; si cambiaste baldosas ajustalo aparte");
-        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("application/octet-stream");
-        i.putExtra(Intent.EXTRA_TITLE, mapName.replaceFirst("\\.[^.]*$", "") + ".bin");
-        startActivityForResult(i, REQ_SAVE);
+        new AlertDialog.Builder(this).setTitle("Guardar mapeos como").setItems(new String[] {"Binario (.bin)", "ASM (.asm, macros de Sonic 1)"}, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+            saveAsm = w == 1;
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("application/octet-stream");
+            i.putExtra(Intent.EXTRA_TITLE, mapName.replaceFirst("\\.[^.]*$", "") + (saveAsm ? ".asm" : ".bin"));
+            startActivityForResult(i, REQ_SAVE);
+        } }).show();
     }
 
     // ---------- animación ----------
@@ -456,7 +483,7 @@ public class SpriteMapActivity extends Activity {
     }
 
     private void togglePlay() {
-        if (playing) { playing = false; handler.removeCallbacksAndMessages(null); playBtn.setText("▶ Animar"); shown = -1; refresh(); }
+        if (playing) { playing = false; handler.removeCallbacksAndMessages(null); playBtn.setText("▶ Animar"); shown = -1; canvas.flipX = canvas.flipY = false; refresh(); }
         else if (seq.length == 0) seqDialog(); else startPlay();
     }
 
@@ -466,7 +493,8 @@ public class SpriteMapActivity extends Activity {
         handler.removeCallbacksAndMessages(null);
         handler.post(new Runnable() { public void run() {
             if (!playing) return;
-            int f = seq[playPos % seq.length]; playPos++;
+            int f0 = seq[playPos % seq.length]; playPos++;
+            int f = f0 & 0xFF; canvas.flipX = (f0 & AsmSprites.XFLIP) != 0; canvas.flipY = (f0 & AsmSprites.YFLIP) != 0;
             if (f >= 0 && f < frames.size()) { shown = f; canvas.bmp = renderFrame(f); canvas.invalidate(); status.setText("Animando: cuadro " + f + " (vel. " + seqSpeed + ")"); }
             handler.postDelayed(this, Math.max(16, (seqSpeed + 1) * 1000L / 60));
         } });
@@ -474,7 +502,7 @@ public class SpriteMapActivity extends Activity {
 
     // ---------- vista ----------
     final class Canvas2 extends View {
-        Bitmap bmp;
+        Bitmap bmp; boolean flipX, flipY;
         private final Paint p = new Paint();
         private final Rect dst = new Rect();
         private float scale = 3, lastX, lastY; private boolean dragging;
@@ -489,7 +517,7 @@ public class SpriteMapActivity extends Activity {
             float ox = (getWidth() - 256 * s) / 2, oy = (getHeight() - 256 * s) / 2;
             p.setColor(0xFF2A2A2A);
             for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) if (((x + y) & 1) == 0) cv.drawRect(ox + x * 16 * s, oy + y * 16 * s, ox + (x + 1) * 16 * s, oy + (y + 1) * 16 * s, p);
-            if (bmp != null) { p.setFilterBitmap(false); dst.set((int) ox, (int) oy, (int) (ox + 256 * s), (int) (oy + 256 * s)); cv.drawBitmap(bmp, null, dst, p); }
+            if (bmp != null) { p.setFilterBitmap(false); dst.set((int) ox, (int) oy, (int) (ox + 256 * s), (int) (oy + 256 * s)); cv.save(); cv.scale(flipX ? -1 : 1, flipY ? -1 : 1, getWidth() / 2f, getHeight() / 2f); cv.drawBitmap(bmp, null, dst, p); cv.restore(); }
             p.setColor(0x6600FF40); p.setStrokeWidth(2);
             cv.drawLine(ox, oy + 128 * s, ox + 256 * s, oy + 128 * s, p); cv.drawLine(ox + 128 * s, oy, ox + 128 * s, oy + 256 * s, p);
             List<Piece> l = pcs();

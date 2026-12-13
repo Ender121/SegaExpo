@@ -268,7 +268,9 @@ public class CompileActivity extends Activity {
         File bin = new File(out, "rom.bin");
         if (run(work, list(bin("objcopy").getAbsolutePath(), "-O", "binary", elf.getAbsolutePath(), bin.getAbsolutePath())) != 0) { setInfo("Falló objcopy"); return; }
         byte[] d = readAll(bin);
+        int codeLen = d.length;
         d = sizebnd(d, 131072);
+        append(RomCheck.report(d, codeLen));
         rom = d;
         append("ROM lista: " + d.length + " bytes");
         setInfo("ROM lista (" + (d.length / 1024) + " KB). Tocá \"Guardar ROM\".");

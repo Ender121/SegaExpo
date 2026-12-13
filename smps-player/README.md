@@ -280,4 +280,6 @@ Juegos con catálogo: Sonic 1, Sonic 2, Sonic 3&K (las IDs de S3 y de S&K pueden
 En «Objetos ▸ → Gráficos de objetos…» se define, por ID de objeto, dónde está su arte en la ROM (dirección + formato), la tabla de mapeos y el cuadro (mapeos de S1, S2 o S3&K). El mapa dibuja entonces el sprite real (con la paleta del editor) en vez de la caja de color. Las definiciones se guardan por juego. Requiere abrir la ROM.
 
 ### Mapeos y animación de sprites
+Zoom: pellizco con dos dedos (que también mueven la vista), botones Zoom −/+ y Ajustar; con zoom alto aparece la cuadrícula de baldosas y de píxeles.
+
 En el editor de baldosas, «Mapeos y animación de sprites» (acepta también los `.asm` de `_maps` y `_anim` del desensamblado de S1; guarda en binario o en ASM): abrís (o traés de la pantalla anterior) el arte y la paleta, cargás un archivo de mapeos (S1, S2 o S3&K), opcionalmente su DPLC, y ves cada cuadro. Tocá una pieza y arrastrala para moverla; «Editar pieza» cambia posición, tamaño, baldosa, paleta y flips; podés agregar, duplicar y quitar piezas y cuadros, y «Guardar mapeos» reescribe el binario. Para animar: «Secuencia…» (lista de cuadros + velocidad) o «Cargar animaciones» (guiones de animación de S1/S2). El DPLC solo se lee, no se edita.

@@ -106,6 +106,11 @@ public class SpriteMapActivity extends Activity {
         r4.addView(btn("Duplicar", new View.OnClickListener() { public void onClick(View v) { dupPiece(); } }), lp());
         r4.addView(btn("− pieza", new View.OnClickListener() { public void onClick(View v) { delPiece(); } }), lp());
         root.addView(r4);
+        LinearLayout rz = row();
+        rz.addView(btn("Zoom −", new View.OnClickListener() { public void onClick(View v) { canvas.zoomAround(0.7f); } }), lp());
+        rz.addView(btn("Zoom +", new View.OnClickListener() { public void onClick(View v) { canvas.zoomAround(1.4f); } }), lp());
+        rz.addView(btn("Ajustar", new View.OnClickListener() { public void onClick(View v) { canvas.fit(); } }), lp());
+        root.addView(rz);
         LinearLayout r5 = row();
         playBtn = btn("▶ Animar", new View.OnClickListener() { public void onClick(View v) { togglePlay(); } });
         r5.addView(playBtn, lp());
@@ -510,20 +515,63 @@ public class SpriteMapActivity extends Activity {
         Bitmap bmp; boolean flipX, flipY;
         private final Paint p = new Paint();
         private final Rect dst = new Rect();
-        private float scale = 3, lastX, lastY; private boolean dragging;
+        float zoom = 1, panX, panY;
+        private float lastX, lastY; private boolean dragging, scaling;
+        private final android.view.ScaleGestureDetector sg;
+        private float pl0x, pl0y;
 
-        Canvas2(android.content.Context c) { super(c); }
+        Canvas2(android.content.Context c) {
+            super(c);
+            sg = new android.view.ScaleGestureDetector(c, new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override public boolean onScale(android.view.ScaleGestureDetector d) {
+                    float old = base() * zoom;
+                    float nz = Math.max(0.5f, Math.min(24f, zoom * d.getScaleFactor()));
+                    float ns = base() * nz;
+                    // mantener fijo el punto bajo los dedos
+                    float fx = d.getFocusX(), fy = d.getFocusY();
+                    float cx = (getWidth() - 256 * old) / 2 + panX, cy = (getHeight() - 256 * old) / 2 + panY;
+                    float ux = (fx - cx) / old, uy = (fy - cy) / old;
+                    zoom = nz;
+                    panX = fx - ux * ns - (getWidth() - 256 * ns) / 2; panY = fy - uy * ns - (getHeight() - 256 * ns) / 2;
+                    invalidate();
+                    return true;
+                }
+            });
+        }
 
-        private float org() { return 128; }
+        float base() { return Math.max(0.1f, Math.min(getWidth(), getHeight()) / 256f); }
+
+        void setZoom(float z) { zoom = Math.max(0.5f, Math.min(24f, z)); invalidate(); }
+        void fit() { zoom = 1; panX = panY = 0; invalidate(); }
+
+        /** Centra el zoom en el origen del sprite (la cruz verde). */
+        void zoomAround(float f) {
+            float old = base() * zoom; zoom = Math.max(0.5f, Math.min(24f, zoom * f)); float ns = base() * zoom;
+            // el centro de la vista queda quieto
+            float cx = getWidth() / 2f, cy = getHeight() / 2f;
+            float ox = (getWidth() - 256 * old) / 2 + panX, oy = (getHeight() - 256 * old) / 2 + panY;
+            float ux = (cx - ox) / old, uy = (cy - oy) / old;
+            panX = cx - ux * ns - (getWidth() - 256 * ns) / 2; panY = cy - uy * ns - (getHeight() - 256 * ns) / 2;
+            invalidate();
+        }
 
         @Override protected void onDraw(Canvas cv) {
             cv.drawColor(0xFF1E1E1E);
-            float s = Math.min(getWidth(), getHeight()) / 256f; scale = s;
-            float ox = (getWidth() - 256 * s) / 2, oy = (getHeight() - 256 * s) / 2;
-            p.setColor(0xFF2A2A2A);
+            float s = base() * zoom;
+            float ox = (getWidth() - 256 * s) / 2 + panX, oy = (getHeight() - 256 * s) / 2 + panY;
+            p.setStyle(Paint.Style.FILL); p.setColor(0xFF2A2A2A);
             for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) if (((x + y) & 1) == 0) cv.drawRect(ox + x * 16 * s, oy + y * 16 * s, ox + (x + 1) * 16 * s, oy + (y + 1) * 16 * s, p);
-            if (bmp != null) { p.setFilterBitmap(false); dst.set((int) ox, (int) oy, (int) (ox + 256 * s), (int) (oy + 256 * s)); cv.save(); cv.scale(flipX ? -1 : 1, flipY ? -1 : 1, getWidth() / 2f, getHeight() / 2f); cv.drawBitmap(bmp, null, dst, p); cv.restore(); }
-            p.setColor(0x6600FF40); p.setStrokeWidth(2);
+            if (bmp != null) {
+                p.setFilterBitmap(false); dst.set((int) ox, (int) oy, (int) (ox + 256 * s), (int) (oy + 256 * s));
+                cv.save(); cv.scale(flipX ? -1 : 1, flipY ? -1 : 1, ox + 128 * s, oy + 128 * s); cv.drawBitmap(bmp, null, dst, p); cv.restore();
+            }
+            if (s >= 5) {            // cuadrícula de baldosas (8×8) y, muy de cerca, de píxeles
+                p.setStrokeWidth(1);
+                if (s >= 14) { p.setColor(0x22FFFFFF); for (int i = 0; i <= 256; i++) { if (i % 8 == 0) continue; cv.drawLine(ox + i * s, oy, ox + i * s, oy + 256 * s, p); cv.drawLine(ox, oy + i * s, ox + 256 * s, oy + i * s, p); } }
+                p.setColor(0x44FFFFFF);
+                for (int i = 0; i <= 256; i += 8) { cv.drawLine(ox + i * s, oy, ox + i * s, oy + 256 * s, p); cv.drawLine(ox, oy + i * s, ox + 256 * s, oy + i * s, p); }
+            }
+            p.setColor(0x9900FF40); p.setStrokeWidth(2);
             cv.drawLine(ox, oy + 128 * s, ox + 256 * s, oy + 128 * s, p); cv.drawLine(ox + 128 * s, oy, ox + 128 * s, oy + 256 * s, p);
             List<Piece> l = pcs();
             if (l != null && !playing && selPiece >= 0 && selPiece < l.size()) {
@@ -532,22 +580,43 @@ public class SpriteMapActivity extends Activity {
                 cv.drawRect(ox + (128 + q.x) * s, oy + (128 + q.y) * s, ox + (128 + q.x + q.w * 8) * s, oy + (128 + q.y + q.h * 8) * s, p);
                 p.setStyle(Paint.Style.FILL);
             }
+            p.setColor(0xCCFFFFFF); p.setTextSize(24);
+            cv.drawText(String.format("×%.1f", zoom), 12, 28, p);
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
-            List<Piece> l = pcs(); if (l == null || playing) return true;
-            float s = scale, ox = (getWidth() - 256 * s) / 2, oy = (getHeight() - 256 * s) / 2;
+            sg.onTouchEvent(e);
+            int a = e.getActionMasked();
+            if (e.getPointerCount() > 1 || sg.isInProgress()) {
+                // dos dedos: pellizco para el zoom y arrastre para mover la vista
+                float mx = (e.getX(0) + e.getX(1 < e.getPointerCount() ? 1 : 0)) / 2, my = (e.getY(0) + e.getY(1 < e.getPointerCount() ? 1 : 0)) / 2;
+                if (!scaling) { scaling = true; dragging = false; pl0x = mx; pl0y = my; }
+                else if (a == MotionEvent.ACTION_MOVE) { panX += mx - pl0x; panY += my - pl0y; pl0x = mx; pl0y = my; invalidate(); }
+                return true;
+            }
+            if (scaling) { if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) scaling = false; if (a == MotionEvent.ACTION_UP) return true; lastX = e.getX(); lastY = e.getY(); scaling = false; return true; }
+            float s = base() * zoom, ox = (getWidth() - 256 * s) / 2 + panX, oy = (getHeight() - 256 * s) / 2 + panY;
             float lx = (e.getX() - ox) / s - 128, ly = (e.getY() - oy) / s - 128;
-            switch (e.getActionMasked()) {
+            List<Piece> l = pcs();
+            if (playing || l == null) {                     // sin edición: un dedo mueve la vista
+                if (a == MotionEvent.ACTION_DOWN) { lastX = e.getX(); lastY = e.getY(); }
+                else if (a == MotionEvent.ACTION_MOVE) { panX += e.getX() - lastX; panY += e.getY() - lastY; lastX = e.getX(); lastY = e.getY(); invalidate(); }
+                return true;
+            }
+            switch (a) {
                 case MotionEvent.ACTION_DOWN:
                     int hit = -1;
                     for (int i = 0; i < l.size(); i++) { Piece q = l.get(i); if (lx >= q.x && lx < q.x + q.w * 8 && ly >= q.y && ly < q.y + q.h * 8) { hit = i; break; } }
-                    selPiece = hit; dragging = hit >= 0; lastX = lx; lastY = ly; invalidate();
+                    selPiece = hit; dragging = hit >= 0; lastX = lx; lastY = ly;
+                    if (hit < 0) { pl0x = e.getX(); pl0y = e.getY(); }
+                    invalidate();
                     return true;
                 case MotionEvent.ACTION_MOVE:
                     if (dragging && selPiece >= 0) {
                         int dx = Math.round(lx - lastX), dy = Math.round(ly - lastY);
                         if (dx != 0 || dy != 0) { Piece q = l.get(selPiece); q.x += dx; q.y += dy; lastX += dx; lastY += dy; dirty = true; bmp = renderFrame(cur); invalidate(); }
+                    } else if (!dragging) {                     // un dedo sobre el vacío mueve la vista
+                        panX += e.getX() - pl0x; panY += e.getY() - pl0y; pl0x = e.getX(); pl0y = e.getY(); invalidate();
                     }
                     return true;
                 case MotionEvent.ACTION_UP: dragging = false; refresh(); return true;

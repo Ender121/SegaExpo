@@ -29,6 +29,10 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false" />
         <activity
+            android:name=".SpriteMapActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false" />
+        <activity
             android:name=".BuildActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false" />

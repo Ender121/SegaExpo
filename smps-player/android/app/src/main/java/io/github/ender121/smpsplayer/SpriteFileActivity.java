@@ -126,6 +126,16 @@ public class SpriteFileActivity extends Activity {
         r6.addView(btn("Pintar en el mapa (todo el mapa)", new View.OnClickListener() { public void onClick(View v) { mapPaint(); } }), lp());
         root.addView(r6);
 
+        LinearLayout r7 = new LinearLayout(this);
+        r7.addView(btn("Mapeos y animación de sprites", new View.OnClickListener() { public void onClick(View v) {
+            SpriteMapActivity.sharedTiles = data.clone();
+            int[][] pp = new int[4][16];
+            for (int l = 0; l < 4; l++) System.arraycopy(mapView.pal[l], 0, pp[l], 0, 16);
+            SpriteMapActivity.sharedPal = pp;
+            startActivity(new Intent(SpriteFileActivity.this, SpriteMapActivity.class));
+        } }), lp());
+        root.addView(r7);
+
         LinearLayout r4 = new LinearLayout(this);
         r4.addView(btn("+ baldosa", new View.OnClickListener() { public void onClick(View v) { resize(1); } }), lp());
         r4.addView(btn("− baldosa", new View.OnClickListener() { public void onClick(View v) { resize(-1); } }), lp());

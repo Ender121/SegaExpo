@@ -822,6 +822,29 @@ public class LevelActivity extends Activity {
         dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate();
     }
 
+    /** Devuelve el chunk espejado (crea una copia con los bloques invertidos y sus flips cambiados, o reutiliza una igual); -1 si no hay lugar. */
+    int flippedChunk(int c, boolean horizontal) {
+        int side = lv.chunkSide(), n = lv.chunkWords();
+        int fm = horizontal ? lv.chunkFlipXMask() : lv.chunkFlipYMask();
+        int[] w = new int[n];
+        for (int y = 0; y < side; y++) for (int x = 0; x < side; x++) {
+            int sx = horizontal ? side - 1 - x : x, sy = horizontal ? y : side - 1 - y;
+            w[y * side + x] = lv.chunks[c * n + sy * side + sx] ^ fm;
+        }
+        int cnt = lv.numChunks();
+        for (int k = 0; k < cnt; k++) {
+            boolean same = true;
+            for (int i = 0; i < n && same; i++) if (lv.chunks[k * n + i] != w[i]) same = false;
+            if (same) return k;
+        }
+        int maxc = lv.s1() ? 0x7F : 0x100;
+        if (cnt >= maxc) return -1;
+        int[] nc = java.util.Arrays.copyOf(lv.chunks, lv.chunks.length + n);
+        System.arraycopy(w, 0, nc, lv.chunks.length, n);
+        lv.chunks = nc;
+        return cnt;
+    }
+
     void flipSel(boolean horizontal) {
         int[] r = selRect();
         if (r == null) { toast("Primero marcá una zona con «Selección»"); return; }
@@ -830,9 +853,28 @@ public class LevelActivity extends Activity {
         int sw = r[2] - r[0] + 1, sh = r[3] - r[1] + 1;
         byte[] t = new byte[sw * sh];
         for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) t[y * sw + x] = d[(r[1] + y) * w + r[0] + x];
+        // 1) los chunks también se espejan (copias con flips), si no solo cambiaría el orden de las celdas
+        java.util.HashMap<Integer, Integer> map = new java.util.HashMap<Integer, Integer>();
+        boolean full = false, madeNew = false;
+        for (int i = 0; i < t.length; i++) {
+            int v = t[i] & 255, c = view.chunkOf(v);
+            if (c < 0 || c >= lv.numChunks()) continue;
+            if (!map.containsKey(c)) {
+                int before = lv.numChunks();
+                int f = flippedChunk(c, horizontal);
+                if (f < 0) { full = true; f = c; }
+                if (lv.numChunks() > before) madeNew = true;
+                map.put(c, f);
+            }
+            int f = map.get(c);
+            t[i] = (byte) (lv.s1() ? (f + 1) | (v & 0x80) : f);
+        }
         for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++)
             d[(r[1] + y) * w + r[0] + x] = horizontal ? t[y * sw + (sw - 1 - x)] : t[(sh - 1 - y) * sw + x];
-        dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate();
+        if (madeNew) edited(CHUNKS);
+        dirty[LAYFG] = dirty[LAYBG] = true; view.invalidateAll();
+        if (full) toast("No hay lugar para más chunks: algunos solo cambiaron de posición");
+        else if (madeNew) toast("Se crearon chunks espejados nuevos");
     }
 
     void floodFill(int cx, int cy) {

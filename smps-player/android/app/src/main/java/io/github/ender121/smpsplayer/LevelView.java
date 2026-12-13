@@ -192,7 +192,8 @@ final class LevelView extends View {
 
     interface StartMove { void move(float x, float y); }
     StartMove startMove;
-    private boolean dragStart;
+    private boolean dragStart, wasSel;
+    private int preX, preY;
 
     private boolean nearStart(float sx, float sy) {
         if (lv.startX < 0 || lv.startY < 0) return false;
@@ -227,6 +228,8 @@ final class LevelView extends View {
                 if (tool == PAINT || tool == LOOP || tool == ERASE || tool == FILL || tool == PASTE) { if (onStroke != null) onStroke.run(); }
                 if (tool == SELECT) {
                     int[] c0 = cellAt(e.getX(), e.getY());
+                    wasSel = sx0 >= 0 && c0[0] >= Math.min(sx0, sx1) && c0[0] <= Math.max(sx0, sx1) && c0[1] >= Math.min(sy0, sy1) && c0[1] <= Math.max(sy0, sy1);
+                    preX = c0[0]; preY = c0[1];
                     ancX = c0[0]; ancY = c0[1]; sx0 = sx1 = ancX; sy0 = sy1 = ancY; invalidate();
                 } else if (tool == COLSET || tool == COLPICK) colTap(e.getX(), e.getY(), tool == COLSET);
                 else if (tool == PAINT || tool == PICK || tool == LOOP || tool == ERASE || tool == FILL || tool == PASTE) hit(e.getX(), e.getY());
@@ -242,6 +245,7 @@ final class LevelView extends View {
                 if (scaling) { scaling = false; return true; }
                 if (onStrokeEnd != null && (tool == PAINT || tool == LOOP || tool == ERASE || tool == FILL || tool == PASTE)) onStrokeEnd.run();
                 if (tool == PAN && Math.abs(e.getX() - lx) < 6 && Math.abs(e.getY() - ly) < 6) hit(e.getX(), e.getY());
+                if (tool == SELECT && wasSel && sx0 == sx1 && sy0 == sy1 && sx0 == preX && sy0 == preY) { sx0 = sy0 = sx1 = sy1 = -1; invalidate(); }
                 return true;
         }
         return true;

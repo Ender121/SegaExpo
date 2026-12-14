@@ -130,6 +130,7 @@ public class LevelActivity extends Activity {
         tools2.addView(btn("Editar chunk", new View.OnClickListener() { public void onClick(View v) { editChunk(); } }), lp());
         tools2.addView(btn("Duplicar", new View.OnClickListener() { public void onClick(View v) { dupChunk(); } }), lp());
         tools2.addView(btn("Borrar chunk", new View.OnClickListener() { public void onClick(View v) { delChunk(); } }), lp());
+        tools2.addView(btn("Reordenar", new View.OnClickListener() { public void onClick(View v) { reorderChunks(); } }), lp());
         tools2.addView(tb("Loop", LevelView.LOOP), lp());
         tools.addView(tb("Goma", LevelView.ERASE), lp());
         root.addView(tools2);
@@ -1492,6 +1493,95 @@ public class LevelActivity extends Activity {
         selValue = Math.max(0, Math.min(selValue, max));
         edited(CHUNKS);
         toast("Chunk " + c + " borrado");
+    }
+
+    /** Reordenar chunks: sube, baja, mueve a una posición o intercambia; el layout se renumera para que el nivel se vea igual. */
+    void reorderChunks() {
+        final int c = view.chunkOf(selValue);
+        if (c < 0 || c >= lv.numChunks()) { toast("Elegí un chunk (paleta de chunks o gotero)"); return; }
+        final int n = lv.numChunks();
+        new AlertDialog.Builder(this).setTitle("Reordenar chunk " + c + " (de " + n + ")")
+            .setItems(new String[] {"Subir una posición (−1)", "Bajar una posición (+1)", "Mover a la posición…", "Intercambiar con otro chunk…", "Ordenar por uso en el nivel"},
+                new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
+                    if (w == 0) moveChunk(c, c - 1);
+                    else if (w == 1) moveChunk(c, c + 1);
+                    else if (w == 4) sortChunksByUse();
+                    else askChunkTarget(c, w == 3);
+                } }).setNegativeButton("Cancelar", null).show();
+    }
+
+    void askChunkTarget(final int c, final boolean swap) {
+        final android.widget.EditText e = new android.widget.EditText(this);
+        e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER); e.setHint("0 – " + (lv.numChunks() - 1));
+        new AlertDialog.Builder(this).setTitle(swap ? "Intercambiar chunk " + c + " con…" : "Mover chunk " + c + " a la posición…").setView(e)
+            .setPositiveButton("Aceptar", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
+                try {
+                    int t = Integer.parseInt(e.getText().toString().trim());
+                    if (swap) swapChunks(c, t); else moveChunk(c, t);
+                } catch (NumberFormatException x) { toast("Número no válido"); }
+            } }).setNegativeButton("Cancelar", null).show();
+    }
+
+    void moveChunk(int from, int to) {
+        int n = lv.numChunks();
+        if (to < 0 || to >= n) { toast("Esa posición no existe"); return; }
+        if (from == to) return;
+        int[] order = new int[n];                      // order[nueva posición] = chunk viejo
+        java.util.ArrayList<Integer> l = new java.util.ArrayList<Integer>();
+        for (int i = 0; i < n; i++) l.add(i);
+        l.remove(Integer.valueOf(from)); l.add(to, from);
+        for (int i = 0; i < n; i++) order[i] = l.get(i);
+        applyChunkOrder(order, from);
+    }
+
+    void swapChunks(int a, int b) {
+        int n = lv.numChunks();
+        if (b < 0 || b >= n) { toast("Esa posición no existe"); return; }
+        if (a == b) return;
+        int[] order = new int[n];
+        for (int i = 0; i < n; i++) order[i] = i;
+        order[a] = b; order[b] = a;
+        applyChunkOrder(order, a);
+    }
+
+    void sortChunksByUse() {
+        final int n = lv.numChunks();
+        final int[] use = new int[n];
+        boolean s1 = lv.s1();
+        for (byte[] pl : new byte[][] { lv.fg, lv.bg })
+            for (int i = 0; i < pl.length; i++) { int ci = view.chunkOf(pl[i] & 255); if (ci >= 0 && ci < n) use[ci]++; }
+        Integer[] idx = new Integer[n];
+        for (int i = 0; i < n; i++) idx[i] = i;
+        java.util.Arrays.sort(idx, new java.util.Comparator<Integer>() {
+            public int compare(Integer x, Integer y) { return use[y] != use[x] ? use[y] - use[x] : x - y; }
+        });
+        int[] order = new int[n];
+        for (int i = 0; i < n; i++) order[i] = idx[i];
+        applyChunkOrder(order, view.chunkOf(selValue));
+    }
+
+    /** order[nueva posición] = chunk viejo. Permuta los datos y renumera el layout. */
+    void applyChunkOrder(int[] order, int follow) {
+        int n = lv.numChunks(), w = lv.chunkWords();
+        int[] remap = new int[n];
+        for (int i = 0; i < n; i++) remap[order[i]] = i;
+        int[] nc = new int[lv.chunks.length];
+        for (int i = 0; i < n; i++) System.arraycopy(lv.chunks, order[i] * w, nc, i * w, w);
+        lv.chunks = nc;
+        boolean s1 = lv.s1();
+        undoS.clear(); redoS.clear();      // el historial del layout ya no coincide con los chunks
+        for (byte[] pl : new byte[][] { lv.fg, lv.bg })
+            for (int i = 0; i < pl.length; i++) {
+                int b = pl[i] & 255, flag = s1 ? b & 0x80 : 0, v = s1 ? b & 0x7F : b;
+                int ci = s1 ? v - 1 : v;
+                if (ci >= 0 && ci < n) v = s1 ? remap[ci] + 1 : remap[ci];
+                pl[i] = (byte) (v | flag);
+            }
+        dirty[LAYFG] = dirty[LAYBG] = true;
+        edited(CHUNKS);
+        view.invalidateAll();
+        select(remap[Math.max(0, Math.min(n - 1, follow))] + (s1 ? 1 : 0));
+        toast("Chunks reordenados; el layout se renumeró");
     }
 
     void dupChunk() {

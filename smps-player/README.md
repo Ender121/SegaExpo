@@ -285,3 +285,6 @@ Pintar sobre los mapeos: con «Pintar: sí» el dedo pinta píxeles directamente
 Zoom: pellizco con dos dedos (que también mueven la vista), botones Zoom −/+ y Ajustar; con zoom alto aparece la cuadrícula de baldosas y de píxeles.
 
 En el editor de baldosas, «Mapeos y animación de sprites» (acepta también los `.asm` de `_maps` y `_anim` del desensamblado de S1; guarda en binario o en ASM): abrís (o traés de la pantalla anterior) el arte y la paleta, cargás un archivo de mapeos (S1, S2 o S3&K), opcionalmente su DPLC, y ves cada cuadro. Tocá una pieza y arrastrala para moverla; «Editar pieza» cambia posición, tamaño, baldosa, paleta y flips; podés agregar, duplicar y quitar piezas y cuadros, y «Guardar mapeos» reescribe el binario. Para animar: «Secuencia…» (lista de cuadros + velocidad) o «Cargar animaciones» (guiones de animación de S1/S2). El DPLC solo se lee, no se edita.
+
+### Reordenar chunks
+En el editor de niveles, «Reordenar» (junto a Duplicar y Borrar chunk): subir o bajar una posición, mover a una posición, intercambiar con otro chunk u ordenar por uso. El layout se renumera solo para que el nivel se vea igual; el historial de deshacer del layout se vacía.

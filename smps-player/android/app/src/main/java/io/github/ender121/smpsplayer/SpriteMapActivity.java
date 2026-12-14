@@ -37,6 +37,8 @@ public class SpriteMapActivity extends Activity {
     /** Arte y paleta que deja la pantalla de baldosas (4bpp, 32 bytes por baldosa; 4 líneas de 16 colores 0xRRGGBB). */
     static byte[] sharedTiles;
     static int[][] sharedPal;
+    /** Arte editado (píxeles pintados sobre los mapeos); la pantalla de baldosas lo recoge al volver. */
+    static byte[] sharedResult;
 
     private static final int REQ_ART = 61, REQ_MAP = 62, REQ_DPLC = 63, REQ_ANIM = 64, REQ_PAL = 65, REQ_SAVE = 66;
     private static final String[] FMT = {"Sonic 1 (5 bytes/pieza)", "Sonic 2 (8 bytes/pieza)", "Sonic 3&K / CD (6 bytes/pieza)"};
@@ -56,6 +58,11 @@ public class SpriteMapActivity extends Activity {
     private boolean dirty;
     private List<int[]> anims = new ArrayList<int[]>();   // [velocidad, cuadros...]
     private boolean saveAsm;
+    private boolean paintMode, artDirty;
+    private int brush = 1;
+    private final List<byte[]> undo = new ArrayList<byte[]>();
+    private Button paintBtn;
+    private final List<TextView> swatches = new ArrayList<TextView>();
     private int[] seq = new int[0];
     private int seqSpeed = 7;
 
@@ -111,6 +118,21 @@ public class SpriteMapActivity extends Activity {
         rz.addView(btn("Zoom +", new View.OnClickListener() { public void onClick(View v) { canvas.zoomAround(1.4f); } }), lp());
         rz.addView(btn("Ajustar", new View.OnClickListener() { public void onClick(View v) { canvas.fit(); } }), lp());
         root.addView(rz);
+        LinearLayout rp = row();
+        paintBtn = btn("Pintar: no", new View.OnClickListener() { public void onClick(View v) { paintMode = !paintMode; paintBtn.setText(paintMode ? "Pintar: sí" : "Pintar: no"); canvas.invalidate(); } });
+        rp.addView(paintBtn, lp());
+        rp.addView(btn("Deshacer", new View.OnClickListener() { public void onClick(View v) { undoPaint(); } }), lp());
+        root.addView(rp);
+        LinearLayout rs = row();
+        for (int i = 0; i < 16; i++) {
+            final int ci = i;
+            TextView sw = new TextView(this); sw.setGravity(android.view.Gravity.CENTER); sw.setTextSize(9); sw.setText(Integer.toHexString(i).toUpperCase());
+            sw.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { brush = ci; updateSwatches(); } });
+            LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(0, (int) (30 * d), 1f); sl.setMargins(1, 1, 1, 1);
+            rs.addView(sw, sl); swatches.add(sw);
+        }
+        root.addView(rs);
+        updateSwatches();
         LinearLayout r5 = row();
         playBtn = btn("▶ Animar", new View.OnClickListener() { public void onClick(View v) { togglePlay(); } });
         r5.addView(playBtn, lp());
@@ -125,6 +147,58 @@ public class SpriteMapActivity extends Activity {
         root.addView(canvas, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
         refresh();
+    }
+
+    @Override protected void onPause() { if (artDirty) sharedResult = art.clone(); super.onPause(); }
+
+    private int paintLine() {
+        List<Piece> l = pcs();
+        return l != null && selPiece >= 0 && selPiece < l.size() ? l.get(selPiece).pal & 3 : 0;
+    }
+
+    private void updateSwatches() {
+        int line = paintLine();
+        for (int i = 0; i < swatches.size(); i++) {
+            int c = pal[line][i] | 0xFF000000;
+            TextView t = swatches.get(i);
+            t.setBackgroundColor(c);
+            int lum = (((c >> 16) & 255) * 3 + ((c >> 8) & 255) * 6 + (c & 255)) / 10;
+            t.setTextColor(lum > 128 ? 0xFF000000 : 0xFFFFFFFF);
+            t.setText((i == brush ? "●" : "") + Integer.toHexString(i).toUpperCase());
+        }
+    }
+
+    private void undoPaint() {
+        if (undo.isEmpty()) { toast("No hay nada que deshacer"); return; }
+        art = undo.remove(undo.size() - 1); artDirty = true; refresh();
+    }
+
+    /** Pinta el píxel del sprite en (lx, ly) (coordenadas relativas al origen) con el color elegido; true si cambió algo. */
+    private boolean paintAt(float lx, float ly) {
+        List<Piece> ps = pcs(); if (ps == null) return false;
+        int ix = (int) Math.floor(lx), iy = (int) Math.floor(ly);
+        for (int i = 0; i < ps.size(); i++) {                    // la primera pieza queda por encima
+            Piece p = ps.get(i);
+            int rx = ix - p.x, ry = iy - p.y;
+            if (rx < 0 || ry < 0 || rx >= p.w * 8 || ry >= p.h * 8) continue;
+            int cx = rx / 8, cy = ry / 8, px = rx % 8, py = ry % 8;
+            if (p.fx) { cx = p.w - 1 - cx; px = 7 - px; }
+            if (p.fy) { cy = p.h - 1 - cy; py = 7 - py; }
+            int v = (p.tile - (dplc != null ? 0 : firstTile)) + cx * p.h + cy;       // baldosa en la VRAM virtual
+            int t = v;
+            if (dplc != null) {                                    // de la VRAM virtual al arte, según el DPLC
+                t = -1; int pos = 0;
+                for (int[] e : dplc.get(cur)) { if (v >= pos && v < pos + e[1]) { t = e[0] + (v - pos); break; } pos += e[1]; }
+            }
+            if (t < 0 || (t + 1) * 32 > art.length) return false;
+            int o = t * 32 + py * 4 + px / 2;
+            int old = art[o] & 255;
+            int nv = (px & 1) == 0 ? (old & 0x0F) | (brush << 4) : (old & 0xF0) | brush;
+            if (nv == old) return true;
+            art[o] = (byte) nv; artDirty = true;
+            return true;
+        }
+        return false;
     }
 
     @Override protected void onDestroy() { playing = false; handler.removeCallbacksAndMessages(null); super.onDestroy(); }
@@ -381,6 +455,7 @@ public class SpriteMapActivity extends Activity {
 
     private void refresh() {
         frameBtn.setText(frames.isEmpty() ? "Cuadro —" : "Cuadro " + shown() + "/" + (frames.size() - 1));
+        updateSwatches();
         canvas.bmp = renderFrame(shown());
         canvas.invalidate();
         if (!frames.isEmpty() && !playing) status.setText(frames.get(cur).size() + " piezas" + (dplc != null ? " · con DPLC" : "") + (dirty ? " · sin guardar" : "") + " · arte " + art.length / 32 + " baldosas");
@@ -574,7 +649,16 @@ public class SpriteMapActivity extends Activity {
             p.setColor(0x9900FF40); p.setStrokeWidth(2);
             cv.drawLine(ox, oy + 128 * s, ox + 256 * s, oy + 128 * s, p); cv.drawLine(ox + 128 * s, oy, ox + 128 * s, oy + 256 * s, p);
             List<Piece> l = pcs();
-            if (l != null && !playing && selPiece >= 0 && selPiece < l.size()) {
+            if (l != null && paintMode && !playing) {            // los mapeos encima: contorno de cada pieza
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2);
+                for (int i = 0; i < l.size(); i++) {
+                    Piece q = l.get(i);
+                    p.setColor(i == selPiece ? 0xFFFFEB3B : 0xAA00E5FF);
+                    cv.drawRect(ox + (128 + q.x) * s, oy + (128 + q.y) * s, ox + (128 + q.x + q.w * 8) * s, oy + (128 + q.y + q.h * 8) * s, p);
+                }
+                p.setStyle(Paint.Style.FILL);
+            }
+            if (l != null && !playing && !paintMode && selPiece >= 0 && selPiece < l.size()) {
                 Piece q = l.get(selPiece);
                 p.setStyle(Paint.Style.STROKE); p.setColor(0xFFFFEB3B); p.setStrokeWidth(3);
                 cv.drawRect(ox + (128 + q.x) * s, oy + (128 + q.y) * s, ox + (128 + q.x + q.w * 8) * s, oy + (128 + q.y + q.h * 8) * s, p);
@@ -582,6 +666,18 @@ public class SpriteMapActivity extends Activity {
             }
             p.setColor(0xCCFFFFFF); p.setTextSize(24);
             cv.drawText(String.format("×%.1f", zoom), 12, 28, p);
+        }
+
+        private float lastPx = Float.NaN, lastPy;
+
+        /** Pinta una línea entre el punto anterior y el actual para no dejar huecos al arrastrar. */
+        private void paintLine2(float x, float y) {
+            float x0 = Float.isNaN(lastPx) ? x : lastPx, y0 = Float.isNaN(lastPx) ? y : lastPy;
+            int n = (int) Math.max(1, Math.ceil(Math.max(Math.abs(x - x0), Math.abs(y - y0))));
+            boolean any = false;
+            for (int i = 0; i <= n; i++) any |= paintAt(x0 + (x - x0) * i / n, y0 + (y - y0) * i / n);
+            lastPx = x; lastPy = y;
+            if (any) { bmp = renderFrame(cur); invalidate(); }
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
@@ -603,11 +699,21 @@ public class SpriteMapActivity extends Activity {
                 else if (a == MotionEvent.ACTION_MOVE) { panX += e.getX() - lastX; panY += e.getY() - lastY; lastX = e.getX(); lastY = e.getY(); invalidate(); }
                 return true;
             }
+            if (paintMode) {
+                if (a == MotionEvent.ACTION_DOWN) {
+                    undo.add(art.clone()); if (undo.size() > 40) undo.remove(0);
+                    lastPx = Float.NaN;
+                }
+                if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE) {
+                    paintLine2(lx, ly);
+                } else if (a == MotionEvent.ACTION_UP) { refresh(); }
+                return true;
+            }
             switch (a) {
                 case MotionEvent.ACTION_DOWN:
                     int hit = -1;
                     for (int i = 0; i < l.size(); i++) { Piece q = l.get(i); if (lx >= q.x && lx < q.x + q.w * 8 && ly >= q.y && ly < q.y + q.h * 8) { hit = i; break; } }
-                    selPiece = hit; dragging = hit >= 0; lastX = lx; lastY = ly;
+                    selPiece = hit; dragging = hit >= 0; lastX = lx; lastY = ly; updateSwatches();
                     if (hit < 0) { pl0x = e.getX(); pl0y = e.getY(); }
                     invalidate();
                     return true;

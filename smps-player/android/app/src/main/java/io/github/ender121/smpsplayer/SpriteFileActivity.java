@@ -52,6 +52,20 @@ public class SpriteFileActivity extends Activity {
     private Button saveMapBtn;
     private String eniName = "";
     private Button viewBtn;
+
+    @Override protected void onResume() {
+        super.onResume();
+        byte[] r = SpriteMapActivity.sharedResult;
+        if (r != null && data != null && r.length == data.length && !Arrays.equals(r, data)) {
+            SpriteMapActivity.sharedResult = null;
+            data = r.clone(); dirty = true;
+            sheet.setData(data, data.length / 32);
+            mapView.tiles = data;
+            if (mapView.words.length > 0) mapView.rebuild();
+            info();
+            Toast.makeText(this, "Se aplicaron los píxeles pintados sobre los mapeos", Toast.LENGTH_SHORT).show();
+        }
+    }
     private Spinner mapW;
     private static final int[] MAPW = {8, 16, 20, 28, 32, 40, 64, 128};
 

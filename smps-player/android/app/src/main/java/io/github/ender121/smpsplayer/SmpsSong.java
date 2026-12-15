@@ -58,6 +58,8 @@ final class SmpsSong {
     final int[] env = {1, 1, 1, 1};           // envolvente PSG (1..9)
     int steps = 64, bpm = 120;
     boolean loop = true;
+    /** Exporta como efecto de sonido del driver de Sonic CD (SMPS Z80 tipo 1: solo FM, cabecera SFX, sin PSG ni DAC). */
+    boolean scdSfx = false;
     int driverVer = 3;                     // dialecto de la cabecera del ASM exportado (1, 2 o 3), deducido del driver cargado
     int targetVer = 3;                     // versión real del driver destino (S&K = 4), solo informativa
     String driverName = "";
@@ -343,22 +345,39 @@ final class SmpsSong {
     /** ASM con las macros del driver (smpsHeaderStartSong, smpsHeaderFM, smpsSetvoice…); se ensambla con el driver cargado. */
     String toAsm(String name) {
         SmpsSong fl = flatten();
-        if (fl != this) { int dr = fl.lastDropped; String r = fl.toAsm(name); lastDropped = dr; return r; }
+        if (fl != this) { int dr = fl.lastDropped; fl.scdSfx = scdSfx; String r = fl.toAsm(name); lastDropped = dr; return r; }
+        final boolean sfx = scdSfx;
+        final int dv = sfx ? 2 : driverVer;
         int[] tm = timing68k();
         int tps = tm[0];
-        if (driverVer >= 2) tps = Math.max(1, Math.min(tps, (int) Math.floor(framesPerStep() * 255.0 / 256.0)));   // el acumulador Z80 da como máximo ~1 tick por cuadro
+        if (dv >= 2) tps = Math.max(1, Math.min(tps, (int) Math.floor(framesPerStep() * 255.0 / 256.0)));   // el acumulador Z80 da como máximo ~1 tick por cuadro
         int t2 = tempoZ80(tps);
         // S1: contador de cuadros; S2: acumulador (tempo/256 ticks por cuadro); S3/S&K: el mismo acumulador con el byte invertido (256 - n)
-        int tempo = driverVer >= 3 ? Math.max(1, Math.min(255, 256 - t2)) : driverVer == 2 ? t2 : tm[1];
+        int tempo = dv >= 3 ? Math.max(1, Math.min(255, 256 - t2)) : dv == 2 ? t2 : tm[1];
         StringBuilder s = new StringBuilder();
         s.append("; Generado por Ender Drive Tool Hack (EndMD TH)\n");
         if (driverName.length() > 0) s.append("; Driver: ").append(driverName).append("\n");
-        s.append("; Para ensamblar: define SonicDriverVer = ").append(targetVer).append(" y haz include de _smps2asm_inc.asm (de tu desensambladura) antes de este archivo.\n");
+        s.append("; Para ensamblar: define SonicDriverVer = ").append(sfx ? 2 : targetVer).append(" y haz include de _smps2asm_inc.asm (de tu desensambladura) antes de este archivo.\n");
         s.append("; Rejilla: 1 paso = 1/16 = ").append(tps).append(" ticks. Notas con la octava de la tabla de notas del driver.\n\n");
         s.append(name).append("_Header:\n");
+        boolean drums = hasDrums(), fm6 = hasFm6(), noise = hasNoise();
+        if (sfx) {
+            s.append("\t; Sonic CD: driver de SFX de la parte Mega Drive (SMPS Z80 tipo 1, solo FM). Sin PSG, ruido ni DAC.\n");
+            s.append("\tsmpsHeaderStartSong 2\n\tsmpsHeaderVoice     ").append(name).append("_Voices\n");
+            int nch = 0;
+            for (int i = 0; i < 5; i++) if (!notes[i].isEmpty()) nch++;
+            if (fm6 && !notes[FM6].isEmpty()) nch++;
+            s.append("\tsmpsHeaderTempoSFX  $01\n\tsmpsHeaderChanSFX   ").append(hex(nch)).append("\n\n");
+            int[] fmIds = {0, 1, 2, 3, 4, FM6};
+            String[] cn = {"cFM1", "cFM2", "cFM3", "cFM4", "cFM5", "cFM6"};
+            for (int k = 0; k < 6; k++) {
+                int ch = fmIds[k];
+                if (notes[ch].isEmpty()) continue;
+                s.append("\tsmpsHeaderSFXChannel ").append(cn[k]).append(", ").append(name).append("_").append(NAMES[ch]).append(",\t$00, ").append(hex(vol[ch])).append("\n");
+            }
+        } else {
         s.append("\tsmpsHeaderStartSong ").append(Math.min(driverVer, 3)).append("\n");
         s.append("\tsmpsHeaderVoice     ").append(name).append("_Voices\n");
-        boolean drums = hasDrums(), fm6 = hasFm6(), noise = hasNoise();
         s.append("\tsmpsHeaderChan      ").append(fm6 ? "$07" : "$06").append(", ").append(noise ? "$04" : "$03").append("\n");
         s.append("\tsmpsHeaderTempo     $01, ").append(hex(tempo)).append("\n\n");
         s.append("\tsmpsHeaderDAC       ").append(name).append(drums ? "_Drums" : "_DAC").append("\n");
@@ -369,9 +388,11 @@ final class SmpsSong {
             s.append("\tsmpsHeaderPSG       ").append(name).append("_PSG").append(i + 1).append(",\t$00, ").append(hex(vol[5 + i] & 15)).append(", $00, $00\n");
         if (noise) s.append("\t; Pista de ruido como 4.ª PSG: solo la entiende el motor de esta app; en un driver real conviértela en smpsPSGform sobre PSG3.\n\tsmpsHeaderPSG       ").append(name).append("_Noise,\t$00, ").append(hex(vol[NOISE] & 15)).append(", $00, $00\n");
         if (!drums) s.append("\n; DAC Data\n").append(name).append("_DAC:\n\tsmpsStop\n");
+        }
         int[] seq = {0, 1, 2, 3, 4, FM6, 5, 6, 7, NOISE, DRUM};
         for (int ch : seq) {
             if (ch == FM6 && !fm6 || ch == NOISE && !noise || ch == DRUM && !drums) continue;
+            if (sfx && (!isFm(ch) || notes[ch].isEmpty())) continue;
             String label = name + "_" + (ch == DRUM ? "Drums" : ch == NOISE ? "Noise" : NAMES[ch]);
             s.append("\n; ").append(NAMES[ch]).append(" Data\n").append(label).append(":\n");
             if (isFm(ch)) s.append("\tsmpsSetvoice        ").append(hex(Math.min(voice[ch], voices.size() - 1))).append("\n");
@@ -396,7 +417,7 @@ final class SmpsSong {
                 }
                 cur = n.step + n.len;
             }
-            if (cur < steps) addRest(items, (steps - cur) * tps);
+            if (cur < steps && !sfx) addRest(items, (steps - cur) * tps);
             for (String it : items) {
                 if (it.startsWith("#")) {                       // directiva: smpsPSGform en su propia línea
                     if (count > 0) { s.append(line).append("\n"); line.setLength(0); count = 0; }
@@ -408,7 +429,7 @@ final class SmpsSong {
                 if (++count >= 12) { s.append(line).append("\n"); line.setLength(0); count = 0; }
             }
             if (count > 0) s.append(line).append("\n");
-            if (loop) s.append("\tsmpsJump            ").append(label).append("\n");
+            if (loop && !sfx) s.append("\tsmpsJump            ").append(label).append("\n");
             else s.append("\tsmpsStop\n");
         }
         s.append("\n").append(name).append("_Voices:\n");

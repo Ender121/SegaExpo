@@ -28,7 +28,7 @@ import java.io.OutputStream;
 
 /** Compositor SMPS: piano roll por canal (FM1-5, PSG1-3), reproducción con el motor SMPS y exportación a .bin y .asm. */
 public class CompositorActivity extends Activity {
-    private static final int REQ_ASM = 1, REQ_BIN = 2, REQ_OUT_ASM = 3, REQ_SONG = 4, REQ_MIDI_IN = 5, REQ_MIDI_OUT = 6, REQ_DIR = 7;
+    private static final int REQ_ASM = 1, REQ_BIN = 2, REQ_OUT_ASM = 3, REQ_SONG = 4, REQ_MIDI_IN = 5, REQ_MIDI_OUT = 6, REQ_DIR = 7, REQ_OUT_SCD = 8;
     private final SmpsSong song = new SmpsSong();
     private PianoRollView roll;
     private Spinner inst;
@@ -85,6 +85,7 @@ public class CompositorActivity extends Activity {
         } }), new LinearLayout.LayoutParams(0, -2, 1f));
         r1b.addView(btn("Importar MIDI", new View.OnClickListener() { public void onClick(View v) { pick(REQ_MIDI_IN); } }), new LinearLayout.LayoutParams(0, -2, 1f));
         r1b.addView(btn("Exportar MIDI", new View.OnClickListener() { public void onClick(View v) { save(REQ_MIDI_OUT, "cancion.mid"); } }), new LinearLayout.LayoutParams(0, -2, 1f));
+        r1b.addView(btn("SFX Sonic CD (.asm)", new View.OnClickListener() { public void onClick(View v) { save(REQ_OUT_SCD, "sfx_scd_" + new java.text.SimpleDateFormat("HHmmss", java.util.Locale.US).format(new java.util.Date()) + ".asm"); } }), new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(r1b);
 
         LinearLayout r2 = new LinearLayout(this);
@@ -380,9 +381,11 @@ public class CompositorActivity extends Activity {
                 if (os == null) throw new Exception("no se pudo escribir");
                 try { os.write(out); } finally { os.close(); }
                 Toast.makeText(this, "MIDI guardado (" + out.length + " bytes)", Toast.LENGTH_SHORT).show();
-            } else if (req == REQ_BIN || req == REQ_OUT_ASM) {
+            } else if (req == REQ_BIN || req == REQ_OUT_ASM || req == REQ_OUT_SCD) {
                 applyBpm();
-                byte[] out = req == REQ_BIN ? song.toBinary() : song.toAsm(asmLabel(uri)).getBytes("UTF-8");
+                song.scdSfx = req == REQ_OUT_SCD;
+                byte[] out;
+                try { out = req == REQ_BIN ? song.toBinary() : song.toAsm(asmLabel(uri)).getBytes("UTF-8"); } finally { song.scdSfx = false; }
                 OutputStream os = getContentResolver().openOutputStream(uri);
                 if (os == null) throw new Exception("no se pudo escribir");
                 try { os.write(out); } finally { os.close(); }

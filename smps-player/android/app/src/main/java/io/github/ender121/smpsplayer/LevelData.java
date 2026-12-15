@@ -209,7 +209,10 @@ final class LevelData {
 
     byte[] encodeObjects() {
         ByteArrayOutputStream o = new ByteArrayOutputStream();
-        for (Obj ob : objs) {
+        // El juego recorre los objetos en orden de X creciente: uno fuera de orden no aparece nunca.
+        java.util.List<Obj> sorted = new java.util.ArrayList<Obj>(objs);
+        java.util.Collections.sort(sorted, new java.util.Comparator<Obj>() { public int compare(Obj a, Obj b) { return (a.x & 0xFFFF) - (b.x & 0xFFFF); } });
+        for (Obj ob : sorted) {
             if (game == Game.KC) {
                 int idw = (ob.id & 0xFF) << 2;
                 int v = (ob.sub & 0xFF) | ((ob.sub2 & 0x1F) << 8) | (ob.xflip ? 0x2000 : 0) | (ob.yflip ? 0x4000 : 0) | (ob.respawn ? 0x8000 : 0);
@@ -251,7 +254,9 @@ final class LevelData {
 
     byte[] encodeRings() {
         ByteArrayOutputStream o = new ByteArrayOutputStream();
-        for (Ring r : rings) { o.write(r.x >> 8); o.write(r.x); o.write(r.y >> 8); o.write(r.y); }
+        java.util.List<Ring> sr = new java.util.ArrayList<Ring>(rings);
+        java.util.Collections.sort(sr, new java.util.Comparator<Ring>() { public int compare(Ring a, Ring b) { return (a.x & 0xFFFF) - (b.x & 0xFFFF); } });
+        for (Ring r : sr) { o.write(r.x >> 8); o.write(r.x); o.write(r.y >> 8); o.write(r.y); }
         o.write(0xFF); o.write(0xFF);
         if ((o.size() & 1) != 0) o.write(0);
         return o.toByteArray();

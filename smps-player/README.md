@@ -244,6 +244,8 @@ Botón **Compilar C (SGDK) → ROM / ASM**. El workflow `smps-player-toolchain` 
 
 Botón **Editor de paletas**: 4 líneas x 16 colores de Mega Drive (9 bits, 3 por canal). Tocás un color y lo ajustás con sliders R/G/B o escribiendo el hex 0BGR. Abre `.bin` crudo (big-endian) o texto `.asm`/`.c` con `$XXXX`/`0xXXXX`; guarda `.bin`; exporta a `dc.w` o a C de SGDK (`PAL_setPalette`). Incluye degradé entre dos colores, copiar/pegar color y línea, invertir, aclarar/oscurecer, fundido a negro, grises y deshacer.
 
+**Imágenes de objetos de SonED2** (menú *Objetos → Importar imágenes SonED2…*): el desensamblado de S1/S2 trae en `Utility Project Files/Legacy Utility Project Files.zip` las definiciones de objetos de SonED2 (`objdef/s1obj.lst` + hojas `.pcx`). Elegí ese `.zip` directamente (o el `.lst` y los `.pcx` sueltos, seleccionándolos juntos): la app lee el listado, recorta de las hojas el primer sprite de cada objeto y lo dibuja en el mapa en vez del cuadro de color. Se guardan por juego en el almacenamiento de la app; «Quitar imágenes SonED2» las borra. Un gráfico definido desde la ROM («Gráficos de objetos») tiene prioridad. Probado con los zips de s1disasm (47 objetos) y s2disasm (15 objetos).
+
 ## Niveles de Sonic CD y Knuckles' Chaotix
 
 El editor de niveles tiene dos juegos más en el selector:

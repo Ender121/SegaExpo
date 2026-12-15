@@ -19,6 +19,8 @@ final class ObjSprites {
     }
 
     final Map<Integer, Def> defs = new HashMap<Integer, Def>();
+    /** Imágenes ya hechas (importadas de SonED2): se usan si el objeto no tiene gráfico definido desde la ROM. */
+    final Map<Integer, Def> imgs = new HashMap<Integer, Def>();
     private int palSig = 0;
 
     static Def parse(String s) {
@@ -108,14 +110,25 @@ final class ObjSprites {
     /** Devuelve el gráfico ya dibujado del objeto (o null si no tiene definición / falla). */
     Def get(int id, byte[] rom, int[][] pal) {
         Def d = defs.get(id);
-        if (d == null || rom == null) return null;
+        if (d == null || rom == null) return imgs.get(id);
         int sig = 0;
         for (int[] l : pal) for (int c : l) sig = sig * 31 + c;
         if (sig != palSig) { palSig = sig; for (Def e : defs.values()) e.bmp = null; }
         if (d.bmp == null) {
-            if (d.art == null && !prepare(d, rom)) return null;
-            if (!render(d, rom, pal)) return null;
+            if (d.art == null && !prepare(d, rom)) return imgs.get(id);
+            if (!render(d, rom, pal)) return imgs.get(id);
         }
         return d;
+    }
+
+    /** Sustituye las imágenes importadas (null o vacío = quitarlas). */
+    void setImages(Map<Integer, SonEd.Img> m) {
+        imgs.clear();
+        if (m == null) return;
+        for (SonEd.Img i : m.values()) {
+            Def d = new Def(); d.id = i.id; d.ox = i.ox; d.oy = i.oy;
+            d.bmp = Bitmap.createBitmap(i.px, i.w, i.h, Bitmap.Config.ARGB_8888);
+            imgs.put(i.id, d);
+        }
     }
 }

@@ -55,7 +55,7 @@ public class LevelActivity extends Activity {
     java.util.List<RomScan.Hit> hits = new java.util.ArrayList<RomScan.Hit>();
     int[] nextRom = null;                       // {desplazamiento, bytes comprimidos} del siguiente bloque cargado desde la ROM
     final int[] romOffSlot = new int[NSLOT], romLenSlot = new int[NSLOT];
-    static final int REQ_ROM = 400, REQ_TREE = 401, REQ_INFO_OPEN = 500, REQ_INFO_SAVE = 501;
+    static final int REQ_ROM = 400, REQ_TREE = 401, REQ_INFO_OPEN = 500, REQ_INFO_SAVE = 501, REQ_SONED = 600;
     { for (int i = 0; i < 3; i++) segs.add(new java.util.ArrayList<Seg>()); }
 
     static boolean isSeg(int s) { return s == TILES || s == BLOCKS || s == CHUNKS; }
@@ -291,6 +291,7 @@ public class LevelActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (req == REQ_SONED && res == RESULT_OK && data != null) { importSonEd(data); return; }
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         Uri u = data.getData();
         try {
@@ -527,6 +528,69 @@ public class LevelActivity extends Activity {
     void loadSprites() {
         view.sprites = sprites;
         sprites.load(getSharedPreferences("objspr", MODE_PRIVATE).getString(sprKey(), ""));
+        loadSonEd();
+    }
+
+    java.io.File sonEdFile() { return new java.io.File(getFilesDir(), "soned_" + lv.game.name() + ".bin"); }
+
+    void loadSonEd() {
+        try {
+            java.io.File f = sonEdFile();
+            if (!f.exists()) { sprites.setImages(null); return; }
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            try { byte[] b = new byte[65536]; int n; while ((n = in.read(b)) > 0) bo.write(b, 0, n); } finally { in.close(); }
+            sprites.setImages(SonEd.unpack(bo.toByteArray()));
+        } catch (Exception e) { sprites.setImages(null); }
+    }
+
+    void pickSonEd() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        startActivityForResult(i, REQ_SONED);
+    }
+
+    /** Importa imágenes de objetos de SonED2: el .zip de utilidades del desensamblado, o el .lst y los .pcx sueltos. */
+    void importSonEd(Intent data) {
+        java.util.List<Uri> us = new java.util.ArrayList<Uri>();
+        if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) us.add(data.getClipData().getItemAt(i).getUri());
+        else if (data.getData() != null) us.add(data.getData());
+        try {
+            java.util.Map<String, byte[]> files = new java.util.HashMap<String, byte[]>();
+            for (Uri u : us) {
+                String n = displayName(u);
+                if (n.toLowerCase(java.util.Locale.US).endsWith(".zip")) {
+                    java.util.zip.ZipInputStream z = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(readAll(u)));
+                    java.util.zip.ZipEntry e;
+                    while ((e = z.getNextEntry()) != null) {
+                        String en = e.getName().toLowerCase(java.util.Locale.US);
+                        if (e.isDirectory() || !(en.endsWith(".lst") || en.endsWith(".pcx"))) continue;
+                        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                        byte[] b = new byte[65536]; int k;
+                        while ((k = z.read(b)) > 0) { bo.write(b, 0, k); if (bo.size() > 8 << 20) break; }
+                        files.put(n + "/" + e.getName(), bo.toByteArray());
+                    }
+                    z.close();
+                } else files.put(n, readAll(u));
+            }
+            java.util.List<String> rep = new java.util.ArrayList<String>();
+            java.util.Map<Integer, SonEd.Img> m = SonEd.fromFiles(files, rep);
+            if (!m.isEmpty()) {
+                java.io.FileOutputStream fo = new java.io.FileOutputStream(sonEdFile());
+                try { fo.write(SonEd.pack(m)); } finally { fo.close(); }
+                sprites.setImages(m);
+                view.invalidate();
+            }
+            StringBuilder sb = new StringBuilder();
+            for (String r : rep) sb.append(r).append("\n");
+            if (m.isEmpty()) sb.append("No se importó nada. Elegí el .zip «Legacy Utility Project Files» o juntos el .lst y los .pcx de la carpeta objdef.");
+            else sb.append("Imágenes guardadas para ").append(lv.game.name()).append(". Un gráfico definido desde la ROM tiene prioridad sobre estas imágenes.");
+            new AlertDialog.Builder(this).setTitle("Imágenes de objetos (SonED2)").setMessage(sb.toString()).setPositiveButton("OK", null).show();
+        } catch (Exception e) {
+            toast("Error: " + e.getMessage());
+        }
     }
 
     void saveSprites() {
@@ -605,7 +669,9 @@ public class LevelActivity extends Activity {
             view.showNames ? "Ocultar nombres en el mapa" : "Mostrar nombres en el mapa",
             "Objetos de este nivel (" + lv.objs.size() + ")",
             "Catálogo: elegir objeto para «+Objeto»",
-            "Gráficos de objetos (" + sprites.defs.size() + ")…"
+            "Gráficos de objetos (" + sprites.defs.size() + ")…",
+            "Importar imágenes SonED2 (" + sprites.imgs.size() + ")…",
+            "Quitar imágenes SonED2"
         };
         new AlertDialog.Builder(this).setTitle("Objetos" + (has ? "" : " (sin catálogo de nombres para este juego)")).setItems(it, new android.content.DialogInterface.OnClickListener() {
             public void onClick(android.content.DialogInterface d, int w) {
@@ -613,7 +679,9 @@ public class LevelActivity extends Activity {
                 else if (w == 1) { view.showNames = !view.showNames; view.invalidate(); }
                 else if (w == 2) objectList();
                 else if (w == 3) objectCatalog();
-                else spritesMenu();
+                else if (w == 4) spritesMenu();
+                else if (w == 5) pickSonEd();
+                else { sonEdFile().delete(); sprites.setImages(null); view.invalidate(); toast("Imágenes SonED2 quitadas"); }
             }
         }).show();
     }

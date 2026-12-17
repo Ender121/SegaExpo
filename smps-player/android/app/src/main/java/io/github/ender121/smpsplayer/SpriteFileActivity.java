@@ -25,7 +25,8 @@ import java.util.Arrays;
 
 /** Editor de gráficos de archivo: .nem (Nemesis), .kos (Kosinski), .kosm (Kosinski con módulos) o crudos (baldosas 4 bits, 32 bytes cada una). */
 public class SpriteFileActivity extends Activity {
-    private static final int REQ_OPEN = 31, REQ_SAVE = 32, REQ_PAL = 33, REQ_ENI = 34, REQ_SAVEMAP = 35;
+    private static final int REQ_OPEN = 31, REQ_SAVE = 32, REQ_PAL = 33, REQ_ENI = 34, REQ_SAVEMAP = 35, REQ_PNG = 36, REQ_SAVEPAL = 37;
+    private boolean imported;    // baldosas venidas de un PNG: «Formato» solo cambia cómo se guardan
     private static final int[] COLS = {8, 16, 24, 32, 40};
     private static final int[][] BLOCKS = {{1, 1}, {2, 1}, {1, 2}, {2, 2}, {3, 2}, {2, 3}, {3, 3}, {4, 4}};
 
@@ -87,6 +88,7 @@ public class SpriteFileActivity extends Activity {
         LinearLayout r2 = new LinearLayout(this);
         fmtBtn = btn("Formato: Nemesis", new View.OnClickListener() { public void onClick(View v) {
             if (file == null) return;
+            if (imported) { fmt = (fmt + 1) % 4; fmtBtn.setText("Formato: " + FMT[fmt]); info(); return; }
             parse((fmt + 1) % 4);
         } });
         r2.addView(fmtBtn, lp());
@@ -94,6 +96,11 @@ public class SpriteFileActivity extends Activity {
         r2.addView(palBtn, lp());
         r2.addView(btn("Cargar paleta", new View.OnClickListener() { public void onClick(View v) { pick(REQ_PAL); } }), lp());
         root.addView(r2);
+
+        LinearLayout rPng = new LinearLayout(this);
+        rPng.addView(btn("Importar PNG → baldosas", new View.OnClickListener() { public void onClick(View v) { pick(REQ_PNG); } }), lp());
+        rPng.addView(btn("Guardar paleta", new View.OnClickListener() { public void onClick(View v) { savePalette(); } }), lp());
+        root.addView(rPng);
 
         LinearLayout r3 = new LinearLayout(this);
         final Spinner cs = new Spinner(this);
@@ -218,6 +225,16 @@ public class SpriteFileActivity extends Activity {
                 try { os.write(out); } finally { os.close(); }
                 mapDirty = false;
                 Toast.makeText(this, "Mapa guardado (" + out.length + " bytes, Enigma)", Toast.LENGTH_LONG).show();
+            } else if (req == REQ_PNG) {
+                final String png = displayName(u);
+                PngImport.show(this, readAll(u), data, palPreset < 0 ? palFile : null, palLine, sheet.pal, new PngImport.Done() {
+                    public void done(PngTiles.Result r, boolean append) { applyPng(r, append, png); }
+                });
+            } else if (req == REQ_SAVEPAL) {
+                OutputStream os = getContentResolver().openOutputStream(u, "wt");
+                if (os == null) throw new Exception("no se pudo escribir");
+                try { os.write(palFile); } finally { os.close(); }
+                Toast.makeText(this, "Paleta guardada (" + palFile.length + " bytes)", Toast.LENGTH_LONG).show();
             } else if (req == REQ_PAL) {
                 palFile = readAll(u);
                 palLine = 0;
@@ -235,6 +252,40 @@ public class SpriteFileActivity extends Activity {
         } catch (Exception e) {
             Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void applyPng(PngTiles.Result r, boolean append, String png) {
+        if (file == null) { file = new byte[0]; fmt = 1; }
+        if (!append) { name = png; tail = new byte[0]; }
+        imported = true; dirty = true;
+        data = r.tiles;
+        fmtBtn.setText("Formato: " + FMT[fmt]);
+        saveBtn.setEnabled(true);
+        sheet.sel = -1;
+        if (!append && r.words == null) sheet.cols = r.cols;
+        sheet.setData(data, data.length / 32);
+        if (r.palette != null) { palFile = r.palette; palLine = 0; palPreset = -1; }
+        mapView.tiles = data;
+        applyPalette();
+        if (r.words != null) {
+            eniWords = r.words; eniStart = 0; eniName = png; mapDirty = true;
+            saveMapBtn.setEnabled(true);
+            refreshMapWords();
+            mapView.cols = r.cols;
+            setView(true);
+        } else setView(false);
+        info();
+        Toast.makeText(this, r.added + " baldosas importadas. Pulsa Guardar para escribir los gráficos"
+            + (r.words != null ? " y Guardar mapa para el mapa" : "") + (r.palette != null ? "; la paleta se guarda con Guardar paleta" : "") + ".", Toast.LENGTH_LONG).show();
+    }
+
+    private void savePalette() {
+        if (palPreset >= 0 || palFile == null) { Toast.makeText(this, "No hay una paleta cargada ni creada desde un PNG.", Toast.LENGTH_SHORT).show(); return; }
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/octet-stream");
+        i.putExtra(Intent.EXTRA_TITLE, name.replaceFirst("\\.[^.]*$", "") + " paleta.bin");
+        startActivityForResult(i, REQ_SAVEPAL);
     }
 
     private static byte[] join(byte[] a, byte[] b) {
@@ -301,7 +352,7 @@ public class SpriteFileActivity extends Activity {
             data = Arrays.copyOf(file, n);
             tail = Arrays.copyOfRange(file, n, file.length);
         }
-        fmt = f; dirty = false;
+        fmt = f; dirty = false; imported = false;
         fmtBtn.setText("Formato: " + FMT[fmt]);
         saveBtn.setEnabled(true);
         sheet.sel = -1;

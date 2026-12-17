@@ -161,6 +161,12 @@ tocando *Paleta*). *+ baldosa* / *− baldosa* añaden o quitan baldosas al fina
 formato (Nemesis recomprimido, o crudo). Comprobado en PC: los 152 `.nem` de skdisasm se descomprimen, se
 recomprimen y vuelven a dar exactamente los mismos datos.
 
+**Importar PNG → baldosas**: convierte una imagen en baldosas de 4 bits (basado en `BitmapToTiles` de SonLVL), con
+vista previa. Colores: conservar los índices de un PNG indexado, crear una paleta nueva de 15 colores de Mega Drive,
+o ajustar a la paleta cargada (línea actual, o la mejor línea por baldosa si se crea mapa). Orden por filas o por
+columnas (sprites). *Quitar baldosas repetidas* detecta también las espejadas y genera el mapa (*Guardar mapa*, Enigma).
+Se pueden reemplazar las baldosas abiertas o añadir al final. *Guardar paleta* escribe la paleta creada.
+
 **Mapas Enigma (.eni)**: en el mismo editor, *Cargar mapa Enigma* descomprime un mapa de baldosas
 (`Enigma.java`, traducción del `EniDec` de s2disasm; comprobado con los 35 `.eni` de skdisasm: todos terminan
 justo donde acaba el archivo) y *Ver: hoja/mapa* alterna entre la hoja de baldosas y el mapa dibujado con las

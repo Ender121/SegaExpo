@@ -261,4 +261,137 @@ final class LevelData {
         if ((o.size() & 1) != 0) o.write(0);
         return o.toByteArray();
     }
+
+    // ---------- conversión entre juegos ----------
+    /** Palabra de chunk de S1/CD (256 px) → S2/S3K/KC: flips en otros bits; sólido arriba 0x2000 → 0x1000, izq/der/abajo 0x4000 → 0x2000 (primera ruta de colisión). */
+    static int chunkWordS1toS2(int w) {
+        return (w & 0x3FF) | ((w & 0x800) != 0 ? 0x400 : 0) | ((w & 0x1000) != 0 ? 0x800 : 0)
+            | ((w & 0x2000) != 0 ? 0x1000 : 0) | ((w & 0x4000) != 0 ? 0x2000 : 0);
+    }
+
+    /** Inverso; en S2 se usa solo la primera ruta de colisión (0x1000 y 0x2000). */
+    static int chunkWordS2toS1(int w) {
+        return (w & 0x3FF) | ((w & 0x400) != 0 ? 0x800 : 0) | ((w & 0x800) != 0 ? 0x1000 : 0)
+            | ((w & 0x1000) != 0 ? 0x2000 : 0) | ((w & 0x2000) != 0 ? 0x4000 : 0);
+    }
+
+    private static String key(int[] w) {
+        char[] c = new char[w.length];
+        for (int i = 0; i < w.length; i++) c[i] = (char) w[i];
+        return new String(c);
+    }
+
+    private static int intern(java.util.ArrayList<int[]> pool, java.util.HashMap<String, Integer> idx, int[] w) {
+        String k = key(w);
+        Integer i = idx.get(k);
+        if (i != null) return i;
+        pool.add(w);
+        idx.put(k, pool.size() - 1);
+        return pool.size() - 1;
+    }
+
+    /**
+     * Copia de este nivel en el formato de otro juego, sin tocar este. Lo que no tiene equivalente se anota en log.
+     * Chunks: S1/CD usan 256 px y S2/S3K/KC 128 px, así que se reparten en 4 (o se juntan de 4 en 4) y el layout cambia de tamaño.
+     */
+    LevelData convertTo(Game t, StringBuilder log) throws Exception {
+        LevelData o = new LevelData(t);
+        o.blocks = blocks.clone();
+        o.startX = startX; o.startY = startY; o.bounds = bounds;
+        boolean from1 = s1(), to1 = isS1(t);
+        int lostId = 0;
+        for (Obj ob : objs) {
+            Obj c = ob.copy();
+            if (t != Game.KC) c.y &= 0xFFF;
+            if (to1 && c.id > 0x7F) lostId++;
+            o.objs.add(c);
+        }
+        if (lostId > 0) log.append(lostId).append(" objetos tienen un id mayor que $7F y ").append(t == Game.SCD ? "Sonic CD" : "Sonic 1").append(" solo guarda 7 bits: cambiarán de objeto.\n");
+        if (!o.noRingFile()) for (Ring r : rings) { Ring c = new Ring(); c.x = r.x; c.y = r.y; o.rings.add(c); }
+        else if (!rings.isEmpty() && !noRingFile()) log.append(rings.size()).append(" anillos descartados: ").append(t == Game.KC ? "Chaotix" : t == Game.SCD ? "Sonic CD" : "Sonic 1").append(" no tiene archivo de anillos (usa objetos).\n");
+        if (game == Game.KC && t != Game.KC) log.append("Los objetos de Chaotix tienen subtipo 2 y marcas propias que no se copian.\n");
+        if (game == Game.SCD && t != Game.SCD) log.append("Se pierden las marcas de zona de tiempo (pasado/presente/futuro) de los objetos de Sonic CD.\n");
+        if (t == Game.SCD) log.append("Los objetos aparecen en las 3 zonas de tiempo.\n");
+        if (from1 != to1 || game != t) log.append("Los ids de objeto son propios de cada juego: se copian tal cual y habrá que revisarlos.\n");
+
+        int[] ofw = {fgW}, ofh = {fgH};
+        byte[] nfg = fg, nbg = bg;
+        int nfw = fgW, nfh = fgH, nbw = bgW, nbh = bgH;
+        if (from1 == to1) {
+            o.chunks = chunks.clone();
+        } else {
+            java.util.ArrayList<int[]> pool = new java.util.ArrayList<int[]>();
+            java.util.HashMap<String, Integer> idx = new java.util.HashMap<String, Integer>();
+            int cw = chunkWords();
+            intern(pool, idx, new int[to1 ? 256 : 64]);          // el chunk 0 queda en blanco
+            int n = numChunks();
+            if (from1) {                                           // 256 px → cuatro de 128 px
+                byte[][] pl = {fg, bg}; int[][] dim = {{fgW, fgH}, {bgW, bgH}};
+                byte[][] outp = new byte[2][]; int[][] od = new int[2][2];
+                for (int p = 0; p < 2; p++) {
+                    int w = dim[p][0], h = dim[p][1];
+                    outp[p] = new byte[w * 2 * h * 2]; od[p][0] = w * 2; od[p][1] = h * 2;
+                    for (int y = 0; y < h && pl[p].length >= w * h; y++)
+                        for (int x = 0; x < w; x++) {
+                            int id = pl[p][y * w + x] & 0x7F;
+                            for (int q = 0; q < 4; q++) {
+                                int dx = q & 1, dy = q >> 1;
+                                int[] c = new int[64];
+                                if (id < n) for (int by = 0; by < 8; by++) for (int bx = 0; bx < 8; bx++)
+                                    c[by * 8 + bx] = chunkWordS1toS2(chunks[id * cw + (dy * 8 + by) * 16 + dx * 8 + bx]);
+                                int k = intern(pool, idx, c);
+                                if (k > 255) throw new Exception("salen más de 256 chunks de 128 px y el layout solo puede nombrar 256");
+                                outp[p][(2 * y + dy) * w * 2 + 2 * x + dx] = (byte) k;
+                            }
+                        }
+                }
+                nfg = outp[0]; nfw = od[0][0]; nfh = od[0][1]; nbg = outp[1]; nbw = od[1][0]; nbh = od[1][1];
+                if (n > 0) log.append("Cada chunk de 256 px se reparte en 4 de 128 px (los repetidos se juntan): el layout pasa a tener el doble de ancho y de alto.\n");
+                log.append("Se pierde la marca de loop (bit 7) del layout de ").append(game == Game.SCD ? "Sonic CD" : "Sonic 1").append(".\n");
+            } else {                                               // 128 px → de 4 en 4 a 256 px
+                byte[][] pl = {fg, bg}; int[][] dim = {{fgW, fgH}, {bgW, bgH}};
+                byte[][] outp = new byte[2][]; int[][] od = new int[2][2];
+                for (int p = 0; p < 2; p++) {
+                    int w = dim[p][0], h = dim[p][1], nw = (w + 1) / 2, nh = (h + 1) / 2;
+                    outp[p] = new byte[nw * nh]; od[p][0] = nw; od[p][1] = nh;
+                    for (int y = 0; y < nh && pl[p].length >= w * h; y++)
+                        for (int x = 0; x < nw; x++) {
+                            int[] c = new int[256];
+                            for (int q = 0; q < 4; q++) {
+                                int sx = 2 * x + (q & 1), sy = 2 * y + (q >> 1), dx = q & 1, dy = q >> 1;
+                                int id = sx < w && sy < h ? pl[p][sy * w + sx] & 255 : 0;
+                                if (id >= n) continue;
+                                for (int by = 0; by < 8; by++) for (int bx = 0; bx < 8; bx++)
+                                    c[(dy * 8 + by) * 16 + dx * 8 + bx] = chunkWordS2toS1(chunks[id * cw + by * 8 + bx]);
+                            }
+                            int k = intern(pool, idx, c);
+                            if (k > 0x7F) throw new Exception("salen más de 128 chunks de 256 px y " + (t == Game.SCD ? "Sonic CD" : "Sonic 1") + " solo admite 128");
+                            outp[p][y * nw + x] = (byte) k;
+                        }
+                }
+                nfg = outp[0]; nfw = od[0][0]; nfh = od[0][1]; nbg = outp[1]; nbw = od[1][0]; nbh = od[1][1];
+                if (n > 0) log.append("Los chunks de 128 px se juntan de 4 en 4 en chunks de 256 px; el layout pasa a la mitad de ancho y de alto (redondeado hacia arriba).\n");
+                log.append("Solo se usa la primera ruta de colisión de los chunks.\n");
+            }
+            int[] flat = new int[pool.size() * (to1 ? 256 : 64)];
+            for (int i = 0; i < pool.size(); i++) System.arraycopy(pool.get(i), 0, flat, i * (to1 ? 256 : 64), to1 ? 256 : 64);
+            o.chunks = n > 0 ? flat : new int[0];
+        }
+        // límites del layout de cada formato
+        int maxW = t == Game.S2 ? 128 : 256, maxH = t == Game.S2 ? 16 : t == Game.S3K ? 32 : 256;
+        if (t == Game.KC) { maxW = 256; maxH = 256; }
+        o.fgW = Math.min(nfw, maxW); o.fgH = Math.min(nfh, maxH);
+        o.bgW = Math.min(nbw, maxW); o.bgH = Math.min(nbh, maxH);
+        o.fg = crop(nfg, nfw, nfh, o.fgW, o.fgH); o.bg = crop(nbg, nbw, nbh, o.bgW, o.bgH);
+        if (o.fgW < nfw || o.fgH < nfh || o.bgW < nbw || o.bgH < nbh)
+            log.append("El layout no cabe en el formato de destino (máximo ").append(maxW).append("×").append(maxH).append(" chunks) y se recortó.\n");
+        return o;
+    }
+
+    private static byte[] crop(byte[] d, int w, int h, int nw, int nh) {
+        byte[] r = new byte[nw * nh];
+        if (d.length < w * h) return r;
+        for (int y = 0; y < nh; y++) System.arraycopy(d, y * w, r, y * nw, nw);
+        return r;
+    }
 }

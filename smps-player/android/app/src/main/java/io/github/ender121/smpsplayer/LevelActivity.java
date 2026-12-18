@@ -100,9 +100,7 @@ public class LevelActivity extends Activity {
         top2.addView(btn("Abrir ROM", new View.OnClickListener() { public void onClick(View v) { pickFile(REQ_ROM); } }), new LinearLayout.LayoutParams(0, -2, 1f));
         top2.addView(btn("Niveles", new View.OnClickListener() { public void onClick(View v) { levelList(); } }), new LinearLayout.LayoutParams(0, -2, 0.8f));
         top2.addView(btn("Paletas", new View.OnClickListener() { public void onClick(View v) { paletteList(); } }), new LinearLayout.LayoutParams(0, -2, 0.8f));
-        top2.addView(btn("Guardar todo en carpeta", new View.OnClickListener() { public void onClick(View v) {
-            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE);
-        } }), new LinearLayout.LayoutParams(0, -2, 1.4f));
+        top2.addView(btn("Guardar todo en carpeta", new View.OnClickListener() { public void onClick(View v) { chooseSaveFormat(); } }), new LinearLayout.LayoutParams(0, -2, 1.4f));
         root.addView(top2);
 
         final LinearLayout files = new LinearLayout(this);
@@ -296,7 +294,7 @@ public class LevelActivity extends Activity {
         Uri u = data.getData();
         try {
             if (req == REQ_ROM) { openRom(u); return; }
-            if (req == REQ_TREE) { saveAllToTree(u); return; }
+            if (req == REQ_TREE) { saveAllToTree(u, saveTarget); return; }
             if (req == REQ_INFO_OPEN) { infoFile = readAll(u); infoName = displayName(u); infoLoadRecord(); infoDialog(); return; }
             if (req == REQ_INFO_SAVE) {
                 OutputStream os = getContentResolver().openOutputStream(u, "wt");
@@ -448,21 +446,22 @@ public class LevelActivity extends Activity {
     }
 
     // ---------- guardado ----------
-    byte[] serialize(int s) throws Exception {
-        int fmt = fmtSp[s].getSelectedItemPosition();
+    byte[] serialize(int s) throws Exception { return serializeOf(lv, s, fmtSp[s].getSelectedItemPosition()); }
+
+    byte[] serializeOf(LevelData L, int s, int fmt) throws Exception {
         switch (s) {
             case TILES: return GfxCodec.encode(fmt, rn.tiles);
-            case BLOCKS: return GfxCodec.encode(fmt, LevelData.bytes(lv.blocks));
-            case CHUNKS: return GfxCodec.encode(fmt, LevelData.bytes(lv.chunks));
+            case BLOCKS: return GfxCodec.encode(fmt, LevelData.bytes(L.blocks));
+            case CHUNKS: return GfxCodec.encode(fmt, LevelData.bytes(L.chunks));
             case LAYFG:
-                if (lv.game == LevelData.Game.KC) return GfxCodec.encode(fmt, java.util.Arrays.copyOf(lv.fg, lv.fgW * lv.fgH));
-                if (lv.sepLayout()) return LevelData.encodeLayoutS1(lv.fgW, lv.fgH, lv.fg);
-                return GfxCodec.encode(fmt, lv.game == LevelData.Game.S2 ? lv.encodeLayoutS2() : lv.encodeLayoutS3K());
+                if (L.game == LevelData.Game.KC) return GfxCodec.encode(fmt, java.util.Arrays.copyOf(L.fg, L.fgW * L.fgH));
+                if (L.sepLayout()) return LevelData.encodeLayoutS1(L.fgW, L.fgH, L.fg);
+                return GfxCodec.encode(fmt, L.game == LevelData.Game.S2 ? L.encodeLayoutS2() : L.encodeLayoutS3K());
             case LAYBG:
-                if (lv.game == LevelData.Game.KC) return GfxCodec.encode(fmt, java.util.Arrays.copyOf(lv.bg, lv.bgW * lv.bgH));
-                return LevelData.encodeLayoutS1(lv.bgW, lv.bgH, lv.bg);
-            case OBJS: return lv.encodeObjects();
-            case RINGS: return lv.encodeRings();
+                if (L.game == LevelData.Game.KC) return GfxCodec.encode(fmt, java.util.Arrays.copyOf(L.bg, L.bgW * L.bgH));
+                return LevelData.encodeLayoutS1(L.bgW, L.bgH, L.bg);
+            case OBJS: return L.encodeObjects();
+            case RINGS: return L.encodeRings();
         }
         throw new Exception("esta ranura no se guarda");
     }
@@ -1360,8 +1359,64 @@ public class LevelActivity extends Activity {
             } }).setNegativeButton("Cancelar", null).show();
     }
 
+    LevelData.Game saveTarget;
+
+    /** Pregunta en qué formato de juego guardar todo; si es otro distinto del abierto, se convierte. */
+    void chooseSaveFormat() {
+        final LevelData.Game[] all = LevelData.Game.values();
+        final int cur = lv.game.ordinal();
+        String[] items = new String[GAMES.length];
+        for (int i = 0; i < items.length; i++) items[i] = GAMES[i] + (i == cur ? "  (el abierto, sin convertir)" : "");
+        new AlertDialog.Builder(this).setTitle("Guardar todo en el formato de…")
+            .setSingleChoiceItems(items, cur, null)
+            .setPositiveButton("Elegir carpeta", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
+                int pos = ((AlertDialog) d).getListView().getCheckedItemPosition();
+                saveTarget = all[pos < 0 ? cur : pos];
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE);
+            } })
+            .setNegativeButton("Cancelar", null).show();
+    }
+
+    /** Guarda en otro formato de juego: convierte una copia del nivel y escribe un archivo por ranura, con las compresiones de ese juego. */
+    void saveConvertedToTree(Uri tree, LevelData.Game t) throws Exception {
+        String rootId = android.provider.DocumentsContract.getTreeDocumentId(tree);
+        Uri parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, rootId);
+        StringBuilder log = new StringBuilder();
+        boolean haveChunks = loaded[CHUNKS], haveLay = lv.fg.length > 0;
+        if (haveChunks && !haveLay && lv.s1() != LevelData.isS1(t)) {
+            haveChunks = false;
+            log.append("Los chunks no se guardaron: cambian de tamaño entre estos juegos y hace falta abrir el layout para saber cuáles se usan.\n");
+        }
+        LevelData c = lv.convertTo(t, log);
+        int[] fm = defaults(t);
+        StringBuilder rep = new StringBuilder("Archivos del editor de levels, convertidos de " + GAMES[lv.game.ordinal()] + " a " + GAMES[t.ordinal()]);
+        if (!romName.isEmpty()) rep.append(" (ROM: ").append(romName).append(')');
+        rep.append("\n\n");
+        int count = 0;
+        for (int s = 0; s < NSLOT; s++) {
+            if (s == PAL) continue;
+            boolean has = s == TILES || s == BLOCKS ? loaded[s] : s == CHUNKS ? haveChunks : s == LAYFG ? haveLay
+                : s == LAYBG ? haveLay && c.sepLayout() && c.bg.length > 0 : s == OBJS ? loaded[OBJS] : s == RINGS && loaded[RINGS] && !c.noRingFile();
+            if (!has) continue;
+            try {
+                byte[] out = serializeOf(c, s, fm[s]);
+                String base = (names[s] == null || isSeg(s) ? SLOT[s].toLowerCase().replace(' ', '_').replace("×", "x") : names[s]).replaceAll("\\.[A-Za-z0-9]{1,4}$", "");
+                String fn = base + (s <= CHUNKS || s == LAYFG && (t == LevelData.Game.S2 || t == LevelData.Game.S3K || t == LevelData.Game.KC) || s == LAYBG && t == LevelData.Game.KC ? GfxCodec.extFor(fm[s]) : ".bin");
+                writeInTree(parent, fn, out);
+                rep.append(fn).append("  [").append(SLOT[s]).append(s == LAYFG && !c.sepLayout() ? " + BG" : "").append("]  ").append(GfxCodec.NAMES[fm[s]]).append(", ").append(out.length).append(" bytes\n");
+                count++;
+            } catch (Exception e) { rep.append("Error en ").append(SLOT[s]).append(": ").append(e.getMessage()).append('\n'); }
+        }
+        if (loaded[PAL]) rep.append("\nLa paleta no se convierte ni se guarda aquí.\n");
+        rep.append("\nAvisos de la conversión:\n").append(log.length() == 0 ? "ninguno\n" : log.toString());
+        writeInTree(parent, "LEEME.txt", rep.toString().getBytes("UTF-8"));
+        new AlertDialog.Builder(this).setTitle("Guardado como " + GAMES[t.ordinal()])
+            .setMessage(count + " archivos escritos con las compresiones de ese juego.\n\n" + (log.length() == 0 ? "Sin avisos." : log.toString().trim())).setPositiveButton("OK", null).show();
+    }
+
     /** Escribe en la carpeta elegida un archivo por cada cosa cargada (recomprimida) y un LEEME con su origen en la ROM. */
-    void saveAllToTree(Uri tree) throws Exception {
+    void saveAllToTree(Uri tree, LevelData.Game target) throws Exception {
+        if (target != null && target != lv.game) { saveConvertedToTree(tree, target); return; }
         String rootId = android.provider.DocumentsContract.getTreeDocumentId(tree);
         Uri parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, rootId);
         StringBuilder rep = new StringBuilder("Archivos del editor de levels");

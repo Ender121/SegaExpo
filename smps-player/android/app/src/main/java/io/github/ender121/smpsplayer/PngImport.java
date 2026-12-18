@@ -88,7 +88,7 @@ final class PngImport {
             new String[] {"Por filas (hoja)", "Por columnas (sprites)"}));
         box.addView(order);
         final CheckBox dedupe = new CheckBox(a);
-        dedupe.setText("Quitar baldosas repetidas y espejadas, y crear el mapa (fondos, pantallas de título)");
+        dedupe.setText("Quitar baldosas repetidas y espejadas (fondos, pantallas de título). El mapa Enigma se crea siempre");
         box.addView(dedupe);
         final CheckBox corner = new CheckBox(a);
         corner.setText("El color de la esquina de arriba a la izquierda es transparente");
@@ -117,7 +117,6 @@ final class PngImport {
             if (m[1] == 1) {
                 o.lines = all; o.lineIds = new int[all.length];
                 for (int i = 0; i < all.length; i++) o.lineIds[i] = i;
-                if (!dedupe.isChecked()) { dedupe.setChecked(true); return; }   // la línea por baldosa solo se guarda en un mapa
             } else {
                 o.lines = new int[][] {current}; o.lineIds = new int[] {curLine};
             }

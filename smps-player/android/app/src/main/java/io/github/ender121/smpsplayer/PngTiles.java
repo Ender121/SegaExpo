@@ -110,7 +110,7 @@ final class PngTiles {
         byte[] tiles;           // existentes + nuevas
         int added;
         int cols, rows;         // tamaño de la imagen en baldosas
-        int[] words;            // entradas de mapa (baldosa, flips, línea), solo con dedupe
+        int[] words;            // entradas de mapa Enigma (baldosa, flips, línea); null si no caben en un mapa
         byte[] palette;         // paleta MD generada (NEW_PALETTE) o la del PNG (KEEP_INDEX), big-endian
         int[] preview;          // ARGB, cols*8 x rows*8
     }
@@ -174,8 +174,8 @@ final class PngTiles {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         out.write(o.existing, 0, base * 32);
         HashMap<String, Integer> seen = new HashMap<String, Integer>();
+        r.words = new int[count];
         if (o.dedupe) {
-            r.words = new int[count];
             for (int t = base - 1; t >= 0; t--) seen.put(key(o.existing, t * 32), t);
         }
         r.preview = new int[W * H];
@@ -221,7 +221,10 @@ final class PngTiles {
                     r.preview[(ty * 8 + y) * W + tx * 8 + x] = v == 0 ? 0 : 0xFF000000 | lines[line][v];
                 }
             byte[] tile = pack(px, false, false);
-            if (!o.dedupe) { out.write(tile, 0, 32); next++; continue; }
+            if (!o.dedupe) {
+                if (next < MAX_MAP_TILES) r.words[ty * r.cols + tx] = next | ids[line] << 13;
+                out.write(tile, 0, 32); next++; continue;
+            }
             int word = -1;
             for (int f = 0; f < 4 && word < 0; f++) {
                 Integer t = seen.get(key(f == 0 ? tile : pack(px, (f & 1) != 0, (f & 2) != 0), 0));
@@ -237,6 +240,7 @@ final class PngTiles {
             r.words[ty * r.cols + tx] = word | ids[line] << 13;
         }
         if (next > MAX_TILES) throw new Exception("salen " + next + " baldosas y el máximo es " + MAX_TILES + "; usá una imagen más chica");
+        if (!o.dedupe && next > MAX_MAP_TILES) r.words = null;     // demasiadas baldosas para direccionarlas con un mapa
         r.tiles = out.toByteArray();
         r.added = next - base;
         return r;

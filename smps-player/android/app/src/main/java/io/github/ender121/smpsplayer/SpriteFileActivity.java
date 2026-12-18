@@ -261,6 +261,7 @@ public class SpriteFileActivity extends Activity {
         data = r.tiles;
         fmtBtn.setText("Formato: " + FMT[fmt]);
         saveBtn.setEnabled(true);
+        saveMapBtn.setEnabled(true);
         sheet.sel = -1;
         if (!append && r.words == null) sheet.cols = r.cols;
         sheet.setData(data, data.length / 32);
@@ -355,6 +356,7 @@ public class SpriteFileActivity extends Activity {
         fmt = f; dirty = false; imported = false;
         fmtBtn.setText("Formato: " + FMT[fmt]);
         saveBtn.setEnabled(true);
+        saveMapBtn.setEnabled(true);
         sheet.sel = -1;
         sheet.setData(data, data.length / 32);
         mapView.tiles = data;
@@ -570,8 +572,23 @@ public class SpriteFileActivity extends Activity {
         startActivityForResult(i, REQ_SAVE);
     }
 
+    /** Sin mapa cargado: uno secuencial con las baldosas de la hoja (baldosa 0, 1, 2…), de ancho = columnas de la hoja y línea de paleta actual. */
+    private void makeSequentialMap() {
+        int n = data.length / 32, w = Math.max(1, sheet.cols);
+        eniWords = new int[(n + w - 1) / w * w];
+        for (int i = 0; i < eniWords.length; i++) eniWords[i] = (i < n ? i : 0) | (palLine & 3) << 13;
+        eniStart = 0; eniName = name; mapDirty = true;
+        refreshMapWords();
+        mapView.cols = w;
+        mapView.tiles = data;
+    }
+
     private void saveMap() {
-        if (eniWords == null) return;
+        if (eniWords == null) {
+            if (data.length == 0) { Toast.makeText(this, "Abre antes unos gráficos o importa un PNG.", Toast.LENGTH_SHORT).show(); return; }
+            makeSequentialMap();
+            Toast.makeText(this, "No había mapa: se crea uno con las " + data.length / 32 + " baldosas en orden (" + sheet.cols + " por fila).", Toast.LENGTH_LONG).show();
+        }
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/octet-stream");

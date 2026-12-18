@@ -256,6 +256,10 @@ Botón **Editor de paletas**: 4 líneas x 16 colores de Mega Drive (9 bits, 3 po
 
 Compresión **SSC** de Spinball (LZSS con ventana de 4096 bytes, formato de SpinTool de Eggplant891) disponible como formato más en todos los selectores de compresión (extensión `.ssc`): se pueden abrir y guardar los tilesets de los niveles de Spinball como baldosas. El compresor busca repeticiones (SpinTool solo escribe literales), así que lo guardado ocupa menos y lo lee igual; pasa pruebas de ida y vuelta, pero **no está probado con una ROM real de Spinball**. Los niveles de Spinball (pinceles de 4×4 baldosas con flips por instancia, hasta 1024 pinceles, ancho del layout en una tabla de la ROM, objetos y colisión por splines) no encajan en el modelo bloque/chunk de 1 byte por celda de este editor, así que todavía **no hay modo «Sonic Spinball» en el editor de niveles**; para eso usá SpinTool.
 
+## Sonic 3D Blast (parcial)
+
+Compresión **RNC método 1** (Rob Northen, Huffman + LZ) de Sonic 3D Blast como formato más de los selectores (extensión `.rnc`). El descompresor está verificado con el CRC16 que lleva cada bloque: los 66 bloques RNC de las cabeceras de nivel de la ROM europea/mundial (objetos, colisión y gráficos de los 22 niveles, cabeceras en `$1AB62` según sonicretro/s3ddisasm) salen con el CRC correcto, y los gráficos son múltiplos de 32 bytes (baldosas). El compresor solo escribe literales (válido para el formato, pero no reduce el tamaño) y **no está probado con el cargador del propio juego**. No hay modo «Sonic 3D Blast» en el editor de niveles: los niveles son isométricos (mapa de 128×128 celdas con altura, mapeos de 32×32, objetos con coordenadas 16.16) y no encajan en el modelo bloque/chunk de este editor; además el formato del layout está sin documentar en s3ddisasm.
+
 ## Niveles de Sonic CD y Knuckles' Chaotix
 
 El editor de niveles tiene dos juegos más en el selector:

@@ -7,8 +7,8 @@ import java.util.Locale;
 final class GfxCodec {
     private GfxCodec() {}
 
-    static final int RAW = 0, NEM = 1, KOS = 2, KOSM = 3, ENI = 4, SSC = 5;
-    static final String[] NAMES = {"crudo", "Nemesis", "Kosinski", "KosinskiM", "Enigma", "SSC (Spinball)"};
+    static final int RAW = 0, NEM = 1, KOS = 2, KOSM = 3, ENI = 4, SSC = 5, RNC = 6;
+    static final String[] NAMES = {"crudo", "Nemesis", "Kosinski", "KosinskiM", "Enigma", "SSC (Spinball)", "RNC (3D Blast)"};
 
     static final class R {
         int fmt;
@@ -27,6 +27,7 @@ final class GfxCodec {
         else if (fmt == KOSM) { Kosinski.Block b = Kosinski.decodeModuled(f, 0); if (b != null) d = b.data; }
         else if (fmt == ENI) { Enigma.Map m = Enigma.decode(f, 0, 0); if (m != null) d = LevelData.bytes(m.words); }
         else if (fmt == SSC) { Ssc.Block b = Ssc.decode(f, 0); if (b != null) { d = b.data; if (b.consumed < f.length) r.tail = Arrays.copyOfRange(f, b.consumed, f.length); } }
+        else if (fmt == RNC) { Rnc.Block b = Rnc.decode(f, 0); if (b != null) d = b.data; }
         if (d == null) { fmt = RAW; d = f; }
         r.fmt = fmt; r.data = d;
         return r;
@@ -39,6 +40,7 @@ final class GfxCodec {
         if (n.endsWith(".nem")) return ok(NEM, f) ? NEM : RAW;
         if (n.endsWith(".eni")) return ok(ENI, f) ? ENI : RAW;
         if (n.endsWith(".ssc")) return ok(SSC, f) ? SSC : RAW;
+        if (n.endsWith(".rnc")) return ok(RNC, f) ? RNC : RAW;
         return RAW;      // sin extensión conocida: se trata como crudo (el usuario puede forzar el formato)
     }
 
@@ -47,6 +49,7 @@ final class GfxCodec {
         if (fmt == KOS) { Kosinski.Block b = Kosinski.decode(f, 0); return b != null && b.consumed <= f.length + 2; }
         if (fmt == KOSM) return Kosinski.decodeModuled(f, 0) != null;
         if (fmt == SSC) return Ssc.decode(f, 0) != null;
+        if (fmt == RNC) return Rnc.decode(f, 0) != null;
         Enigma.Map m = Enigma.decode(f, 0, 0);
         return m != null && m.words.length > 0;
     }
@@ -57,10 +60,11 @@ final class GfxCodec {
         if (fmt == KOSM) return Kosinski.encodeModuled(data);
         if (fmt == ENI) return Enigma.encode(LevelData.words(data));
         if (fmt == SSC) return Ssc.encode(data);
+        if (fmt == RNC) return Rnc.encode(data);
         return data;
     }
 
-    static String extFor(int fmt) { return fmt == NEM ? ".nem" : fmt == KOS ? ".kos" : fmt == KOSM ? ".kosm" : fmt == ENI ? ".eni" : fmt == SSC ? ".ssc" : ".bin"; }
+    static String extFor(int fmt) { return fmt == NEM ? ".nem" : fmt == KOS ? ".kos" : fmt == KOSM ? ".kosm" : fmt == ENI ? ".eni" : fmt == SSC ? ".ssc" : fmt == RNC ? ".rnc" : ".bin"; }
 
     static byte[] copy(byte[] a) { return Arrays.copyOf(a, a.length); }
 }

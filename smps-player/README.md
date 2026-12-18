@@ -252,6 +252,10 @@ Botón **Editor de paletas**: 4 líneas x 16 colores de Mega Drive (9 bits, 3 po
 
 **Imágenes de objetos de SonED2** (menú *Objetos → Importar imágenes SonED2…*): el desensamblado de S1/S2 trae en `Utility Project Files/Legacy Utility Project Files.zip` las definiciones de objetos de SonED2 (`objdef/s1obj.lst` + hojas `.pcx`). Elegí ese `.zip` directamente (o el `.lst` y los `.pcx` sueltos, seleccionándolos juntos): la app lee el listado, recorta de las hojas el primer sprite de cada objeto y lo dibuja en el mapa en vez del cuadro de color. Se guardan por juego en el almacenamiento de la app; «Quitar imágenes SonED2» las borra. Un gráfico definido desde la ROM («Gráficos de objetos») tiene prioridad. Probado con los zips de s1disasm (47 objetos) y s2disasm (15 objetos).
 
+## Sonic Spinball (parcial)
+
+Compresión **SSC** de Spinball (LZSS con ventana de 4096 bytes, formato de SpinTool de Eggplant891) disponible como formato más en todos los selectores de compresión (extensión `.ssc`): se pueden abrir y guardar los tilesets de los niveles de Spinball como baldosas. El compresor busca repeticiones (SpinTool solo escribe literales), así que lo guardado ocupa menos y lo lee igual; pasa pruebas de ida y vuelta, pero **no está probado con una ROM real de Spinball**. Los niveles de Spinball (pinceles de 4×4 baldosas con flips por instancia, hasta 1024 pinceles, ancho del layout en una tabla de la ROM, objetos y colisión por splines) no encajan en el modelo bloque/chunk de 1 byte por celda de este editor, así que todavía **no hay modo «Sonic Spinball» en el editor de niveles**; para eso usá SpinTool.
+
 ## Niveles de Sonic CD y Knuckles' Chaotix
 
 El editor de niveles tiene dos juegos más en el selector:

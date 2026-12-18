@@ -13,7 +13,7 @@ import java.util.List;
  *  - objetos: 6 bytes (x, y+flips, id+bit de respawn, subtipo); anillos: 4 bytes
  */
 final class LevelData {
-    enum Game { S1, S2, S3K, SCD, KC }
+    enum Game { S1, S2, S3K, SCD, KC, S2NA }
 
     static final class Obj {
         int x, y, id, sub;
@@ -43,11 +43,15 @@ final class LevelData {
     boolean s1() { return game == Game.S1 || game == Game.SCD; }
     static boolean isS1(Game g) { return g == Game.S1 || g == Game.SCD; }
     /** Layout FG y BG en archivos separados con cabecera [ancho-1, alto-1]. */
-    boolean sepLayout() { return s1() || game == Game.KC; }
+    boolean sepLayout() { return s1() || game == Game.KC || game == Game.S2NA; }
+    /** Objetos de 6 bytes con el formato de Sonic 1 (también Sonic 2 Nick Arcade): flip X 0x4000, flip Y 0x8000, id de 7 bits + bit de recordar. */
+    boolean objS1Fmt() { return game == Game.S1 || game == Game.S2NA; }
     /** Objetos de 8 bytes (Sonic CD y Chaotix). */
     boolean obj8() { return game == Game.SCD || game == Game.KC; }
     /** Sin archivo de anillos propio (S1 y SCD usan objetos; KC no tiene). */
     boolean noRingFile() { return s1() || game == Game.KC; }
+
+    static boolean objId7(Game g) { return g == Game.S1 || g == Game.SCD || g == Game.S2NA; }
 
     int chunkSide() { return s1() ? 16 : 8; }          // en bloques de 16 px
     int chunkPx() { return chunkSide() * 16; }
@@ -197,7 +201,7 @@ final class LevelData {
                 int t = f[p + 6] & 255;
                 o.present = (t & 0x40) != 0; o.past = (t & 0x20) != 0; o.future = (t & 0x80) != 0;
                 o.sub2 = f[p + 7] & 255;
-            } else if (game != Game.S1) {    // S2 y S3K: flip X 0x2000, flip Y 0x4000, bit 15 = marca extra, id de 8 bits
+            } else if (!objS1Fmt()) {    // S2 y S3K: flip X 0x2000, flip Y 0x4000, bit 15 = marca extra, id de 8 bits
                 o.xflip = (yw & 0x2000) != 0; o.yflip = (yw & 0x4000) != 0; o.respawn = (yw & 0x8000) != 0; o.id = id;
             } else {                         // S1: flip X 0x4000, flip Y 0x8000, bit 7 del id = recordar estado
                 o.xflip = (yw & 0x4000) != 0; o.yflip = (yw & 0x8000) != 0; o.respawn = (id & 0x80) != 0; o.id = id & 0x7F;
@@ -223,7 +227,7 @@ final class LevelData {
             int yw, idb;
             if (game == Game.SCD) {
                 yw = (ob.y & 0xFFF) | (ob.xflip ? 0x4000 : 0) | (ob.yflip ? 0x8000 : 0); idb = (ob.id & 0x7F) | (ob.respawn ? 0x80 : 0);
-            } else if (game != Game.S1) {
+            } else if (!objS1Fmt()) {
                 yw = (ob.y & 0xFFF) | ob.bit12 | (ob.xflip ? 0x2000 : 0) | (ob.yflip ? 0x4000 : 0) | (ob.respawn ? 0x8000 : 0); idb = ob.id & 255;
             } else {
                 yw = (ob.y & 0xFFF) | ob.bit12 | (ob.xflip ? 0x4000 : 0) | (ob.yflip ? 0x8000 : 0); idb = (ob.id & 0x7F) | (ob.respawn ? 0x80 : 0);
@@ -303,10 +307,10 @@ final class LevelData {
         for (Obj ob : objs) {
             Obj c = ob.copy();
             if (t != Game.KC) c.y &= 0xFFF;
-            if (to1 && c.id > 0x7F) lostId++;
+            if (objId7(t) && c.id > 0x7F) lostId++;
             o.objs.add(c);
         }
-        if (lostId > 0) log.append(lostId).append(" objetos tienen un id mayor que $7F y ").append(t == Game.SCD ? "Sonic CD" : "Sonic 1").append(" solo guarda 7 bits: cambiarán de objeto.\n");
+        if (lostId > 0) log.append(lostId).append(" objetos tienen un id mayor que $7F y ").append(t == Game.SCD ? "Sonic CD" : t == Game.S2NA ? "Sonic 2 Nick Arcade" : "Sonic 1").append(" solo guarda 7 bits: cambiarán de objeto.\n");
         if (!o.noRingFile()) for (Ring r : rings) { Ring c = new Ring(); c.x = r.x; c.y = r.y; o.rings.add(c); }
         else if (!rings.isEmpty() && !noRingFile()) log.append(rings.size()).append(" anillos descartados: ").append(t == Game.KC ? "Chaotix" : t == Game.SCD ? "Sonic CD" : "Sonic 1").append(" no tiene archivo de anillos (usa objetos).\n");
         if (game == Game.KC && t != Game.KC) log.append("Los objetos de Chaotix tienen subtipo 2 y marcas propias que no se copian.\n");
@@ -378,7 +382,7 @@ final class LevelData {
             o.chunks = n > 0 ? flat : new int[0];
         }
         // límites del layout de cada formato
-        int maxW = t == Game.S2 ? 128 : 256, maxH = t == Game.S2 ? 16 : t == Game.S3K ? 32 : 256;
+        int maxW = t == Game.S2 || t == Game.S2NA ? 128 : 256, maxH = t == Game.S2 || t == Game.S2NA ? 16 : t == Game.S3K ? 32 : 256;
         if (t == Game.KC) { maxW = 256; maxH = 256; }
         o.fgW = Math.min(nfw, maxW); o.fgH = Math.min(nfh, maxH);
         o.bgW = Math.min(nbw, maxW); o.bgH = Math.min(nbh, maxH);

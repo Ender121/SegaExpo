@@ -31,7 +31,7 @@ public class LevelActivity extends Activity {
     static final int TILES = 0, BLOCKS = 1, CHUNKS = 2, LAYFG = 3, LAYBG = 4, OBJS = 5, RINGS = 6, PAL = 7, NSLOT = 8;
     static final String[] SLOT = {"Baldosas", "Bloques 16×16", "Chunks", "Layout", "Layout BG", "Objetos", "Anillos", "Paleta"};
     static final int REQ_OPEN = 100, REQ_SAVE = 200, REQ_ADD = 300;
-    static final String[] GAMES = {"Sonic 1", "Sonic 2", "Sonic 3 & Knuckles", "Sonic CD", "Knuckles' Chaotix"};
+    static final String[] GAMES = {"Sonic 1", "Sonic 2", "Sonic 3 & Knuckles", "Sonic CD", "Knuckles' Chaotix", "Sonic 2 Nick Arcade (prototipo)"};
 
     LevelData lv = new LevelData(LevelData.Game.S2);
     LevelRenderer rn = new LevelRenderer(lv);
@@ -242,6 +242,7 @@ public class LevelActivity extends Activity {
         switch (g) {
             case S1:  return new int[] {N, E, K, R, R, R, R, R};
             case S2:  return new int[] {N, K, K, K, R, R, R, R};
+            case S2NA: return new int[] {N, R, R, R, R, R, R, R};  // Nick Arcade: baldosas Nemesis; bloques, chunks y layouts sin comprimir (como en SonLVL)
             case SCD: return new int[] {N, N, R, R, R, R, R, R};     // Sonic CD: baldosas y bloques Nemesis, chunks sin comprimir
             case KC:  return new int[] {N, E, E, E, E, R, R, R};     // Chaotix: baldosas Nemesis; bloques, chunks y layouts Enigma (según el desensamblado de sonicretro/chaotix)
             default:  return new int[] {M, K, K, R, R, R, R, R};

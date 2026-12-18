@@ -352,29 +352,67 @@ final class LevelData {
                 nfg = outp[0]; nfw = od[0][0]; nfh = od[0][1]; nbg = outp[1]; nbw = od[1][0]; nbh = od[1][1];
                 if (n > 0) log.append("Cada chunk de 256 px se reparte en 4 de 128 px (los repetidos se juntan): el layout pasa a tener el doble de ancho y de alto.\n");
                 log.append("Se pierde la marca de loop (bit 7) del layout de ").append(game == Game.SCD ? "Sonic CD" : "Sonic 1").append(".\n");
-            } else {                                               // 128 px → de 4 en 4 a 256 px
+            } else {                                               // 128 px → de 4 en 4 a 256 px, según cómo están colocados en el layout
                 byte[][] pl = {fg, bg}; int[][] dim = {{fgW, fgH}, {bgW, bgH}};
-                byte[][] outp = new byte[2][]; int[][] od = new int[2][2];
-                for (int p = 0; p < 2; p++) {
-                    int w = dim[p][0], h = dim[p][1], nw = (w + 1) / 2, nh = (h + 1) / 2;
-                    outp[p] = new byte[nw * nh]; od[p][0] = nw; od[p][1] = nh;
-                    for (int y = 0; y < nh && pl[p].length >= w * h; y++)
-                        for (int x = 0; x < nw; x++) {
-                            int[] c = new int[256];
-                            for (int q = 0; q < 4; q++) {
-                                int sx = 2 * x + (q & 1), sy = 2 * y + (q >> 1), dx = q & 1, dy = q >> 1;
-                                int id = sx < w && sy < h ? pl[p][sy * w + sx] & 255 : 0;
-                                if (id >= n) continue;
-                                for (int by = 0; by < 8; by++) for (int bx = 0; bx < 8; bx++)
-                                    c[(dy * 8 + by) * 16 + dx * 8 + bx] = chunkWordS2toS1(chunks[id * cw + by * 8 + bx]);
-                            }
-                            int k = intern(pool, idx, c);
-                            if (k > 0x7F) throw new Exception("salen más de 128 chunks de 256 px y " + (t == Game.SCD ? "Sonic CD" : "Sonic 1") + " solo admite 128");
-                            outp[p][y * nw + x] = (byte) k;
-                        }
+                int limit = 0x80;                                  // S1/CD: ids 0..$7F (el 0 es el chunk en blanco)
+                // El 2×2 puede empezar en cualquier chunk: se prueban las 4 alineaciones del FG y del BG y se elige la que
+                // da menos chunks de 256 px distintos (el FG se desplaza 128 px, y con él objetos, anillos, inicio y límites).
+                int bestF = 0, bestB = 0, bestN = Integer.MAX_VALUE;
+                for (int fo = 0; fo < 4 && n > 0; fo++) for (int bo = 0; bo < 4; bo++) {
+                    java.util.ArrayList<int[]> tp = new java.util.ArrayList<int[]>();
+                    java.util.HashMap<String, Integer> ti = new java.util.HashMap<String, Integer>();
+                    intern(tp, ti, new int[256]);
+                    merge4(fg, fgW, fgH, fo & 1, fo >> 1, n, tp, ti, null);
+                    merge4(bg, bgW, bgH, bo & 1, bo >> 1, n, tp, ti, null);
+                    if (tp.size() < bestN) { bestN = tp.size(); bestF = fo; bestB = bo; }
                 }
+                int[][] ids = new int[2][]; int[][] od = new int[2][2];
+                ids[0] = merge4(fg, fgW, fgH, bestF & 1, bestF >> 1, n, pool, idx, od[0]);
+                ids[1] = merge4(bg, bgW, bgH, bestB & 1, bestB >> 1, n, pool, idx, od[1]);
+                if (bestF != 0) {
+                    int sx = (bestF & 1) * 128, sy = (bestF >> 1) * 128;
+                    for (Obj c : o.objs) { c.x += sx; c.y += sy; }
+                    for (Ring r : o.rings) { r.x += sx; r.y += sy; }
+                    if (o.startX >= 0) { o.startX += sx; o.startY += sy; }
+                    if (bounds != null) o.bounds = new int[] {bounds[0] + sx, bounds[1] + sx, bounds[2] + sy, bounds[3] + sy};
+                    log.append("Los chunks se agruparon desplazando el layout ").append(sx).append(" px a la derecha y ").append(sy).append(" px hacia abajo (así salen menos chunks de 256 px); objetos, anillos, inicio y límites se movieron igual.\n");
+                }
+                if (pool.size() > limit) {                         // no entran: se reemplazan los menos usados por el más parecido
+                    int[] use = new int[pool.size()];
+                    for (int[] pl2 : ids) for (int v : pl2) use[v]++;
+                    java.util.ArrayList<Integer> order = new java.util.ArrayList<Integer>();
+                    for (int i = 1; i < pool.size(); i++) order.add(i);
+                    final int[] u = use;
+                    java.util.Collections.sort(order, new java.util.Comparator<Integer>() { public int compare(Integer a, Integer b) { return u[b] - u[a]; } });
+                    int[] map = new int[pool.size()];
+                    java.util.ArrayList<Integer> keep = new java.util.ArrayList<Integer>();
+                    keep.add(0);
+                    for (int i = 0; i < limit - 1; i++) keep.add(order.get(i));
+                    for (int i = 0; i < keep.size(); i++) map[keep.get(i)] = i;
+                    int replaced = 0, cells = 0;
+                    for (int i = limit - 1; i < order.size(); i++) {
+                        int old = order.get(i), best = 0, bd = Integer.MAX_VALUE;
+                        int[] a = pool.get(old);
+                        for (int ki = 0; ki < keep.size(); ki++) {
+                            int[] b2 = pool.get(keep.get(ki));
+                            int d = 0;
+                            for (int k = 0; k < 256 && d < bd; k++) if (a[k] != b2[k]) d += (a[k] & 0x3FF) != (b2[k] & 0x3FF) ? 4 : 1;
+                            if (d < bd) { bd = d; best = ki; }
+                        }
+                        map[old] = best; replaced++; cells += use[old];
+                    }
+                    java.util.ArrayList<int[]> np = new java.util.ArrayList<int[]>();
+                    for (int ki : keep) np.add(pool.get(ki));
+                    pool.clear(); pool.addAll(np);
+                    for (int[] pl2 : ids) for (int i = 0; i < pl2.length; i++) pl2[i] = map[pl2[i]];
+                    log.append("ATENCIÓN: ").append(replaced).append(" chunks de 256 px no entraban (")
+                        .append(t == Game.SCD ? "Sonic CD" : "Sonic 1").append(" admite 128) y se reemplazaron en ").append(cells)
+                        .append(" posiciones del layout por el chunk más parecido; revisá esas zonas.\n");
+                }
+                byte[][] outp = new byte[2][];
+                for (int p = 0; p < 2; p++) { outp[p] = new byte[ids[p].length]; for (int i = 0; i < ids[p].length; i++) outp[p][i] = (byte) ids[p][i]; }
                 nfg = outp[0]; nfw = od[0][0]; nfh = od[0][1]; nbg = outp[1]; nbw = od[1][0]; nbh = od[1][1];
-                if (n > 0) log.append("Los chunks de 128 px se juntan de 4 en 4 en chunks de 256 px; el layout pasa a la mitad de ancho y de alto (redondeado hacia arriba).\n");
+                if (n > 0) log.append("Los chunks de 128 px se juntan de 4 en 4 (2×2 en el layout) en chunks de 256 px y los repetidos se unifican; el layout pasa a la mitad de ancho y de alto (redondeado hacia arriba).\n");
                 log.append("Solo se usa la primera ruta de colisión de los chunks.\n");
             }
             int[] flat = new int[pool.size() * (to1 ? 256 : 64)];
@@ -390,6 +428,31 @@ final class LevelData {
         if (o.fgW < nfw || o.fgH < nfh || o.bgW < nbw || o.bgH < nbh)
             log.append("El layout no cabe en el formato de destino (máximo ").append(maxW).append("×").append(maxH).append(" chunks) y se recortó.\n");
         return o;
+    }
+
+    /**
+     * Junta de 4 en 4 (2×2) los chunks de 128 px de un plano, empezando ox/oy celdas antes del origen (esas celdas cuentan como en blanco).
+     * Devuelve el id (índice en pool) de cada chunk de 256 px y deja el tamaño nuevo en dims (si no es null).
+     */
+    private int[] merge4(byte[] pl, int w, int h, int ox, int oy, int n, java.util.ArrayList<int[]> pool, java.util.HashMap<String, Integer> idx, int[] dims) {
+        int nw = (w + ox + 1) / 2, nh = (h + oy + 1) / 2, cw = chunkWords();
+        if (dims != null) { dims[0] = nw; dims[1] = nh; }
+        int[] out = new int[nw * nh];
+        if (n == 0 || pl.length < w * h) return out;
+        for (int y = 0; y < nh; y++)
+            for (int x = 0; x < nw; x++) {
+                int[] c = new int[256];
+                for (int q = 0; q < 4; q++) {
+                    int sx = 2 * x + (q & 1) - ox, sy = 2 * y + (q >> 1) - oy, dx = q & 1, dy = q >> 1;
+                    if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+                    int id = pl[sy * w + sx] & 255;
+                    if (id >= n) continue;
+                    for (int by = 0; by < 8; by++) for (int bx = 0; bx < 8; bx++)
+                        c[(dy * 8 + by) * 16 + dx * 8 + bx] = chunkWordS2toS1(chunks[id * cw + by * 8 + bx]);
+                }
+                out[y * nw + x] = intern(pool, idx, c);
+            }
+        return out;
     }
 
     private static byte[] crop(byte[] d, int w, int h, int nw, int nh) {

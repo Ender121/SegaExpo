@@ -341,7 +341,7 @@ public class LevelActivity extends Activity {
                 if (lv.game == LevelData.Game.KC) {
                     loadKcLayout(false, d);
                 } else if (lv.sepLayout()) {
-                    int[] wh = new int[2]; byte[][] pl = new byte[1][];
+                    int[] wh = new int[2]; int[][] pl = new int[1][];
                     if (!LevelData.parseLayoutS1(d, wh, pl)) throw new Exception("layout no válido");
                     lv.fgW = wh[0]; lv.fgH = wh[1]; lv.fg = pl[0];
                 } else if (lv.game == LevelData.Game.S2) { if (!lv.parseLayoutS2(d)) throw new Exception("layout S2 no válido"); }
@@ -349,7 +349,7 @@ public class LevelActivity extends Activity {
                 break;
             case LAYBG: {
                 if (lv.game == LevelData.Game.KC) { loadKcLayout(true, d); break; }
-                int[] wh = new int[2]; byte[][] pl = new byte[1][];
+                int[] wh = new int[2]; int[][] pl = new int[1][];
                 if (!LevelData.parseLayoutS1(d, wh, pl)) throw new Exception("layout S1 no válido");
                 lv.bgW = wh[0]; lv.bgH = wh[1]; lv.bg = pl[0];
                 break;
@@ -370,7 +370,7 @@ public class LevelActivity extends Activity {
     void loadKcLayout(final boolean bg, byte[] d) {
         final byte[] raw = d.clone();
         int w = LevelData.guessRawWidth(raw.length);
-        int[] wh = new int[2]; byte[][] pl = new byte[1][];
+        int[] wh = new int[2]; int[][] pl = new int[1][];
         LevelData.parseLayoutRaw(raw, w, wh, pl);
         if (bg) { lv.bgW = wh[0]; lv.bgH = wh[1]; lv.bg = pl[0]; } else { lv.fgW = wh[0]; lv.fgH = wh[1]; lv.fg = pl[0]; }
         final android.widget.EditText et = new android.widget.EditText(this);
@@ -382,7 +382,7 @@ public class LevelActivity extends Activity {
             .setPositiveButton("OK", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface di, int which) {
                 try {
                     int nw = Math.max(1, Math.min(256, Integer.parseInt(et.getText().toString().trim())));
-                    int[] a = new int[2]; byte[][] b = new byte[1][];
+                    int[] a = new int[2]; int[][] b = new int[1][];
                     LevelData.parseLayoutRaw(raw, nw, a, b);
                     if (bg) { lv.bgW = a[0]; lv.bgH = a[1]; lv.bg = b[0]; } else { lv.fgW = a[0]; lv.fgH = a[1]; lv.fg = b[0]; }
                     view.invalidateAll(); view.fit(); updateStatus();
@@ -455,11 +455,11 @@ public class LevelActivity extends Activity {
             case BLOCKS: return GfxCodec.encode(fmt, LevelData.bytes(L.blocks));
             case CHUNKS: return GfxCodec.encode(fmt, LevelData.bytes(L.chunks));
             case LAYFG:
-                if (L.game == LevelData.Game.KC) return GfxCodec.encode(fmt, java.util.Arrays.copyOf(L.fg, L.fgW * L.fgH));
+                if (L.game == LevelData.Game.KC) return GfxCodec.encode(fmt, LevelData.fromCells(L.fg, L.fgW * L.fgH));
                 if (L.sepLayout()) return LevelData.encodeLayoutS1(L.fgW, L.fgH, L.fg);
                 return GfxCodec.encode(fmt, L.game == LevelData.Game.S2 ? L.encodeLayoutS2() : L.encodeLayoutS3K());
             case LAYBG:
-                if (L.game == LevelData.Game.KC) return GfxCodec.encode(fmt, java.util.Arrays.copyOf(L.bg, L.bgW * L.bgH));
+                if (L.game == LevelData.Game.KC) return GfxCodec.encode(fmt, LevelData.fromCells(L.bg, L.bgW * L.bgH));
                 return LevelData.encodeLayoutS1(L.bgW, L.bgH, L.bg);
             case OBJS: return L.encodeObjects();
             case RINGS: return L.encodeRings();
@@ -809,9 +809,9 @@ public class LevelActivity extends Activity {
     // =====================================================================
     // Herramientas del layout: deshacer, selección, copiar/pegar, rellenar
     // =====================================================================
-    static final class Snap { byte[] fg, bg; int fgW, fgH, bgW, bgH; }
+    static final class Snap { int[] fg, bg; int fgW, fgH, bgW, bgH; }
     final java.util.ArrayList<Snap> undoS = new java.util.ArrayList<Snap>(), redoS = new java.util.ArrayList<Snap>();
-    byte[] clipD; int clipW, clipH;
+    int[] clipD; int clipW, clipH;
 
     Snap snap() {
         Snap s = new Snap();
@@ -863,9 +863,9 @@ public class LevelActivity extends Activity {
     void copySel(boolean cut) {
         int[] r = selRect();
         if (r == null) { toast("Primero marcá una zona con «Selección»"); return; }
-        byte[] d = view.data(); int w = view.pw();
+        int[] d = view.data(); int w = view.pw();
         clipW = r[2] - r[0] + 1; clipH = r[3] - r[1] + 1;
-        clipD = new byte[clipW * clipH];
+        clipD = new int[clipW * clipH];
         for (int y = 0; y < clipH; y++) for (int x = 0; x < clipW; x++) clipD[y * clipW + x] = d[(r[1] + y) * w + r[0] + x];
         if (cut) { pushUndo(); for (int y = r[1]; y <= r[3]; y++) for (int x = r[0]; x <= r[2]; x++) d[y * w + x] = 0; dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate(); }
         toast((cut ? "Cortado " : "Copiado ") + clipW + "×" + clipH + " celdas. Tocá «Pegar» y la celda de destino (esquina superior izquierda).");
@@ -873,7 +873,7 @@ public class LevelActivity extends Activity {
 
     void pasteAt(int cx, int cy) {
         if (clipD == null) { toast("No hay nada copiado"); return; }
-        byte[] d = view.data(); int w = view.pw(), h = view.ph();
+        int[] d = view.data(); int w = view.pw(), h = view.ph();
         for (int y = 0; y < clipH; y++) for (int x = 0; x < clipW; x++)
             if (cx + x < w && cy + y < h) d[(cy + y) * w + cx + x] = clipD[y * clipW + x];
         view.sx0 = cx; view.sy0 = cy; view.sx1 = Math.min(w - 1, cx + clipW - 1); view.sy1 = Math.min(h - 1, cy + clipH - 1);
@@ -886,8 +886,8 @@ public class LevelActivity extends Activity {
         int[] r = selRect();
         if (r == null) { toast("Primero marcá una zona con «Selección»"); return; }
         pushUndo();
-        byte[] d = view.data(); int w = view.pw();
-        for (int y = r[1]; y <= r[3]; y++) for (int x = r[0]; x <= r[2]; x++) d[y * w + x] = withChunk ? (byte) paintValue(d[y * w + x]) : 0;
+        int[] d = view.data(); int w = view.pw();
+        for (int y = r[1]; y <= r[3]; y++) for (int x = r[0]; x <= r[2]; x++) d[y * w + x] = withChunk ? paintValue(d[y * w + x]) : 0;
         dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate();
     }
 
@@ -918,9 +918,9 @@ public class LevelActivity extends Activity {
         int[] r = selRect();
         if (r == null) { toast("Primero marcá una zona con «Selección»"); return; }
         pushUndo();
-        byte[] d = view.data(); int w = view.pw();
+        int[] d = view.data(); int w = view.pw();
         int sw = r[2] - r[0] + 1, sh = r[3] - r[1] + 1;
-        byte[] t = new byte[sw * sh];
+        int[] t = new int[sw * sh];
         for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) t[y * sw + x] = d[(r[1] + y) * w + r[0] + x];
         // 1) los chunks también se espejan (copias con flips), si no solo cambiaría el orden de las celdas
         java.util.HashMap<Integer, Integer> map = new java.util.HashMap<Integer, Integer>();
@@ -936,7 +936,7 @@ public class LevelActivity extends Activity {
                 map.put(c, f);
             }
             int f = map.get(c);
-            t[i] = (byte) (lv.s1() ? (f + 1) | (v & 0x80) : f);
+            t[i] = lv.s1() ? (f + 1) | (v & 0x80) : f;
         }
         for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++)
             d[(r[1] + y) * w + r[0] + x] = horizontal ? t[y * sw + (sw - 1 - x)] : t[(sh - 1 - y) * sw + x];
@@ -947,7 +947,7 @@ public class LevelActivity extends Activity {
     }
 
     void floodFill(int cx, int cy) {
-        byte[] d = view.data(); int w = view.pw(), h = view.ph();
+        int[] d = view.data(); int w = view.pw(), h = view.ph();
         int target = d[cy * w + cx] & 255, nv = paintValue(target);
         if (target == nv) return;
         int[] stack = new int[w * h + 1]; int sp = 0;
@@ -955,7 +955,7 @@ public class LevelActivity extends Activity {
         while (sp > 0) {
             int i = stack[--sp];
             if ((d[i] & 255) != target) continue;
-            d[i] = (byte) nv;
+            d[i] = nv;
             int x = i % w, y = i / w;
             if (x > 0) stack[sp++] = i - 1;
             if (x < w - 1) stack[sp++] = i + 1;
@@ -1552,16 +1552,16 @@ public class LevelActivity extends Activity {
 
     // ---------- interacción con el mapa ----------
     void onCell(int cx, int cy, int tool) {
-        byte[] d = view.data();
+        int[] d = view.data();
         int w = view.pw(), i = cy * w + cx;
         if (tool == LevelView.LOOP) {
             if (!lv.s1()) { toast("El flag de loop solo existe en Sonic 1"); return; }
-            d[i] = (byte) (d[i] ^ 0x80); dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate();
+            d[i] = d[i] ^ 0x80; dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate();
         } else if (tool == LevelView.ERASE) {
             if (d[i] != 0) { d[i] = 0; dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate(); }
         } else if (tool == LevelView.PAINT) {
             int nv = lv.s1() ? (selValue & 0x7F) | (d[i] & 0x80) : selValue & 0xFF;
-            if ((d[i] & 255) != nv) { d[i] = (byte) nv; dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate(); }
+            if ((d[i] & 255) != nv) { d[i] = nv; dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate(); }
         } else if (tool == LevelView.PICK) {
             select(lv.s1() ? d[i] & 0x7F : d[i] & 0xFF);
         } else if (tool == LevelView.FILL) {
@@ -1605,12 +1605,12 @@ public class LevelActivity extends Activity {
         lv.chunks = nc;
         for (Seg g : segs.get(CHUNKS)) { if (g.off > c) g.off--; else if (c < g.off + g.len) g.len--; }
         boolean s1 = lv.s1();
-        for (byte[] pl : new byte[][] { lv.fg, lv.bg })
+        for (int[] pl : new int[][] { lv.fg, lv.bg })
             for (int i = 0; i < pl.length; i++) {
                 int b = pl[i] & 255, flag = s1 ? b & 0x80 : 0, v = s1 ? b & 0x7F : b;
                 int ci = s1 ? v - 1 : v;
                 if (ci == c) v = 0; else if (ci > c) v--;
-                pl[i] = (byte) (v | flag);
+                pl[i] = v | flag;
             }
         dirty[LAYFG] = dirty[LAYBG] = true;
         int max = lv.numChunks() - 1 + (s1 ? 1 : 0);
@@ -1672,7 +1672,7 @@ public class LevelActivity extends Activity {
         final int n = lv.numChunks();
         final int[] use = new int[n];
         boolean s1 = lv.s1();
-        for (byte[] pl : new byte[][] { lv.fg, lv.bg })
+        for (int[] pl : new int[][] { lv.fg, lv.bg })
             for (int i = 0; i < pl.length; i++) { int ci = view.chunkOf(pl[i] & 255); if (ci >= 0 && ci < n) use[ci]++; }
         Integer[] idx = new Integer[n];
         for (int i = 0; i < n; i++) idx[i] = i;
@@ -1694,12 +1694,12 @@ public class LevelActivity extends Activity {
         lv.chunks = nc;
         boolean s1 = lv.s1();
         undoS.clear(); redoS.clear();      // el historial del layout ya no coincide con los chunks
-        for (byte[] pl : new byte[][] { lv.fg, lv.bg })
+        for (int[] pl : new int[][] { lv.fg, lv.bg })
             for (int i = 0; i < pl.length; i++) {
                 int b = pl[i] & 255, flag = s1 ? b & 0x80 : 0, v = s1 ? b & 0x7F : b;
                 int ci = s1 ? v - 1 : v;
                 if (ci >= 0 && ci < n) v = s1 ? remap[ci] + 1 : remap[ci];
-                pl[i] = (byte) (v | flag);
+                pl[i] = v | flag;
             }
         dirty[LAYFG] = dirty[LAYBG] = true;
         edited(CHUNKS);

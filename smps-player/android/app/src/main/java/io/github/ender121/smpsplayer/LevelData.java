@@ -33,7 +33,7 @@ final class LevelData {
     int fgW, fgH, bgW, bgH;
     int startX = -1, startY = -1;       // posición inicial (marcador en el mapa), -1 = sin definir
     int[] bounds;                        // límites de cámara {izq, der, arriba, abajo} o null
-    byte[] fg = new byte[0], bg = new byte[0];
+    int[] fg = new int[0], bg = new int[0];          // una celda por chunk: índice (+ flags según el juego: bit 7 de loop en S1, flips en Spinball)
     final List<Obj> objs = new ArrayList<Obj>();
     final List<Ring> rings = new ArrayList<Ring>();
 
@@ -81,18 +81,32 @@ final class LevelData {
 
     // ---------- layout ----------
     /** S1: [ancho-1, alto-1] + filas. Solo un plano (el FG y el BG son archivos distintos). */
-    static byte[] encodeLayoutS1(int w, int h, byte[] d) {
+    static byte[] encodeLayoutS1(int w, int h, int[] d) {
         byte[] o = new byte[2 + w * h];
         o[0] = (byte) (w - 1); o[1] = (byte) (h - 1);
-        System.arraycopy(d, 0, o, 2, w * h);
+        for (int i = 0; i < w * h; i++) o[2 + i] = (byte) d[i];
         return o;
     }
 
+    /** Bytes → celdas (0..255). */
+    static int[] toCells(byte[] b, int off, int n) {
+        int[] r = new int[n];
+        for (int i = 0; i < n && off + i < b.length; i++) r[i] = b[off + i] & 255;
+        return r;
+    }
+
+    /** Celdas → bytes (se pierde todo salvo los 8 bits bajos). */
+    static byte[] fromCells(int[] c, int n) {
+        byte[] r = new byte[n];
+        for (int i = 0; i < n && i < c.length; i++) r[i] = (byte) c[i];
+        return r;
+    }
+
     /** Chaotix: plano sin cabecera, 1 byte por chunk, filas de w bytes. */
-    static void parseLayoutRaw(byte[] f, int w, int[] wh, byte[][] data) {
+    static void parseLayoutRaw(byte[] f, int w, int[] wh, int[][] data) {
         int h = Math.max(1, (f.length + w - 1) / w);
         wh[0] = w; wh[1] = h;
-        data[0] = java.util.Arrays.copyOf(f, w * h);
+        data[0] = toCells(f, 0, w * h);
     }
 
     /** Ancho más probable de un plano de Chaotix a partir de su tamaño. */
@@ -103,12 +117,12 @@ final class LevelData {
     }
 
     /** Lee un plano de S1. out[0]=ancho, out[1]=alto; datos en out2. */
-    static boolean parseLayoutS1(byte[] f, int[] wh, byte[][] data) {
+    static boolean parseLayoutS1(byte[] f, int[] wh, int[][] data) {
         if (f.length < 3) return false;
         int w = (f[0] & 255) + 1, h = (f[1] & 255) + 1;
         if (f.length < 2 + w * h) return false;
         wh[0] = w; wh[1] = h;
-        data[0] = java.util.Arrays.copyOfRange(f, 2, 2 + w * h);
+        data[0] = toCells(f, 2, w * h);
         return true;
     }
 
@@ -116,10 +130,10 @@ final class LevelData {
     boolean parseLayoutS2(byte[] f) {
         if (f.length < 0x1000) return false;
         fgW = bgW = 128; fgH = bgH = 16;
-        fg = new byte[128 * 16]; bg = new byte[128 * 16];
+        fg = new int[128 * 16]; bg = new int[128 * 16];
         for (int y = 0; y < 16; y++) {
-            System.arraycopy(f, y * 0x100, fg, y * 128, 128);
-            System.arraycopy(f, y * 0x100 + 0x80, bg, y * 128, 128);
+            System.arraycopy(toCells(f, y * 0x100, 128), 0, fg, y * 128, 128);
+            System.arraycopy(toCells(f, y * 0x100 + 0x80, 128), 0, bg, y * 128, 128);
         }
         return true;
     }
@@ -127,8 +141,8 @@ final class LevelData {
     byte[] encodeLayoutS2() {
         byte[] o = new byte[0x1000];
         for (int y = 0; y < 16; y++) {
-            if (y < fgH) System.arraycopy(fg, y * fgW, o, y * 0x100, Math.min(128, fgW));
-            if (y < bgH) System.arraycopy(bg, y * bgW, o, y * 0x100 + 0x80, Math.min(128, bgW));
+            if (y < fgH) System.arraycopy(fromCells(java.util.Arrays.copyOfRange(fg, y * fgW, y * fgW + fgW), fgW), 0, o, y * 0x100, Math.min(128, fgW));
+            if (y < bgH) System.arraycopy(fromCells(java.util.Arrays.copyOfRange(bg, y * bgW, y * bgW + bgW), bgW), 0, o, y * 0x100 + 0x80, Math.min(128, bgW));
         }
         return o;
     }
@@ -139,16 +153,16 @@ final class LevelData {
         int[] h = words(java.util.Arrays.copyOf(f, 8));
         fgW = h[0]; bgW = h[1]; fgH = h[2]; bgH = h[3];
         if (fgW <= 0 || fgH <= 0 || fgH > 32 || bgH > 32) return false;
-        fg = new byte[fgW * fgH]; bg = new byte[bgW * bgH];
+        fg = new int[fgW * fgH]; bg = new int[bgW * bgH];
         for (int y = 0; y < fgH; y++) {
             int p = (((f[8 + y * 4] & 255) << 8) | (f[9 + y * 4] & 255)) - 0x8000;
             if (p < 0 || p + fgW > f.length) return false;
-            System.arraycopy(f, p, fg, y * fgW, fgW);
+            System.arraycopy(toCells(f, p, fgW), 0, fg, y * fgW, fgW);
         }
         for (int y = 0; y < bgH; y++) {
             int p = (((f[10 + y * 4] & 255) << 8) | (f[11 + y * 4] & 255)) - 0x8000;
             if (p < 0 || p + bgW > f.length) return false;
-            System.arraycopy(f, p, bg, y * bgW, bgW);
+            System.arraycopy(toCells(f, p, bgW), 0, bg, y * bgW, bgW);
         }
         return true;
     }
@@ -167,8 +181,9 @@ final class LevelData {
             head[10 + y * 4] = (byte) (bgp[y] >> 8); head[11 + y * 4] = (byte) bgp[y];
         }
         o.write(head, 0, head.length);
-        o.write(fg, 0, fgW * fgH);
-        o.write(bg, 0, bgW * bgH);
+        byte[] fb = fromCells(fg, fgW * fgH), bb = fromCells(bg, bgW * bgH);
+        o.write(fb, 0, fb.length);
+        o.write(bb, 0, bb.length);
         if ((o.size() & 1) != 0) o.write(0);
         return o.toByteArray();
     }
@@ -319,7 +334,7 @@ final class LevelData {
         if (from1 != to1 || game != t) log.append("Los ids de objeto son propios de cada juego: se copian tal cual y habrá que revisarlos.\n");
 
         int[] ofw = {fgW}, ofh = {fgH};
-        byte[] nfg = fg, nbg = bg;
+        int[] nfg = fg, nbg = bg;
         int nfw = fgW, nfh = fgH, nbw = bgW, nbh = bgH;
         if (from1 == to1) {
             o.chunks = chunks.clone();
@@ -330,11 +345,11 @@ final class LevelData {
             intern(pool, idx, new int[to1 ? 256 : 64]);          // el chunk 0 queda en blanco
             int n = numChunks();
             if (from1) {                                           // 256 px → cuatro de 128 px
-                byte[][] pl = {fg, bg}; int[][] dim = {{fgW, fgH}, {bgW, bgH}};
-                byte[][] outp = new byte[2][]; int[][] od = new int[2][2];
+                int[][] pl = {fg, bg}; int[][] dim = {{fgW, fgH}, {bgW, bgH}};
+                int[][] outp = new int[2][]; int[][] od = new int[2][2];
                 for (int p = 0; p < 2; p++) {
                     int w = dim[p][0], h = dim[p][1];
-                    outp[p] = new byte[w * 2 * h * 2]; od[p][0] = w * 2; od[p][1] = h * 2;
+                    outp[p] = new int[w * 2 * h * 2]; od[p][0] = w * 2; od[p][1] = h * 2;
                     for (int y = 0; y < h && pl[p].length >= w * h; y++)
                         for (int x = 0; x < w; x++) {
                             int id = pl[p][y * w + x] & 0x7F;
@@ -345,7 +360,7 @@ final class LevelData {
                                     c[by * 8 + bx] = chunkWordS1toS2(chunks[id * cw + (dy * 8 + by) * 16 + dx * 8 + bx]);
                                 int k = intern(pool, idx, c);
                                 if (k > 255) throw new Exception("salen más de 256 chunks de 128 px y el layout solo puede nombrar 256");
-                                outp[p][(2 * y + dy) * w * 2 + 2 * x + dx] = (byte) k;
+                                outp[p][(2 * y + dy) * w * 2 + 2 * x + dx] = k;
                             }
                         }
                 }
@@ -353,7 +368,7 @@ final class LevelData {
                 if (n > 0) log.append("Cada chunk de 256 px se reparte en 4 de 128 px (los repetidos se juntan): el layout pasa a tener el doble de ancho y de alto.\n");
                 log.append("Se pierde la marca de loop (bit 7) del layout de ").append(game == Game.SCD ? "Sonic CD" : "Sonic 1").append(".\n");
             } else {                                               // 128 px → de 4 en 4 a 256 px, según cómo están colocados en el layout
-                byte[][] pl = {fg, bg}; int[][] dim = {{fgW, fgH}, {bgW, bgH}};
+                int[][] pl = {fg, bg}; int[][] dim = {{fgW, fgH}, {bgW, bgH}};
                 int limit = 0x80;                                  // S1/CD: ids 0..$7F (el 0 es el chunk en blanco)
                 // El 2×2 puede empezar en cualquier chunk: se prueban las 4 alineaciones del FG y del BG y se elige la que
                 // da menos chunks de 256 px distintos (el FG se desplaza 128 px, y con él objetos, anillos, inicio y límites).
@@ -409,8 +424,7 @@ final class LevelData {
                         .append(t == Game.SCD ? "Sonic CD" : "Sonic 1").append(" admite 128) y se reemplazaron en ").append(cells)
                         .append(" posiciones del layout por el chunk más parecido; revisá esas zonas.\n");
                 }
-                byte[][] outp = new byte[2][];
-                for (int p = 0; p < 2; p++) { outp[p] = new byte[ids[p].length]; for (int i = 0; i < ids[p].length; i++) outp[p][i] = (byte) ids[p][i]; }
+                int[][] outp = ids;
                 nfg = outp[0]; nfw = od[0][0]; nfh = od[0][1]; nbg = outp[1]; nbw = od[1][0]; nbh = od[1][1];
                 if (n > 0) log.append("Los chunks de 128 px se juntan de 4 en 4 (2×2 en el layout) en chunks de 256 px y los repetidos se unifican; el layout pasa a la mitad de ancho y de alto (redondeado hacia arriba).\n");
                 log.append("Solo se usa la primera ruta de colisión de los chunks.\n");
@@ -434,7 +448,7 @@ final class LevelData {
      * Junta de 4 en 4 (2×2) los chunks de 128 px de un plano, empezando ox/oy celdas antes del origen (esas celdas cuentan como en blanco).
      * Devuelve el id (índice en pool) de cada chunk de 256 px y deja el tamaño nuevo en dims (si no es null).
      */
-    private int[] merge4(byte[] pl, int w, int h, int ox, int oy, int n, java.util.ArrayList<int[]> pool, java.util.HashMap<String, Integer> idx, int[] dims) {
+    private int[] merge4(int[] pl, int w, int h, int ox, int oy, int n, java.util.ArrayList<int[]> pool, java.util.HashMap<String, Integer> idx, int[] dims) {
         int nw = (w + ox + 1) / 2, nh = (h + oy + 1) / 2, cw = chunkWords();
         if (dims != null) { dims[0] = nw; dims[1] = nh; }
         int[] out = new int[nw * nh];
@@ -455,8 +469,8 @@ final class LevelData {
         return out;
     }
 
-    private static byte[] crop(byte[] d, int w, int h, int nw, int nh) {
-        byte[] r = new byte[nw * nh];
+    private static int[] crop(int[] d, int w, int h, int nw, int nh) {
+        int[] r = new int[nw * nh];
         if (d.length < w * h) return r;
         for (int y = 0; y < nh; y++) System.arraycopy(d, y * w, r, y * nw, nw);
         return r;

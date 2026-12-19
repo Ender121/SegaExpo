@@ -56,7 +56,7 @@ final class LevelView extends View {
         });
     }
 
-    byte[] data() { return bgPlane ? lv.bg : lv.fg; }
+    int[] data() { return bgPlane ? lv.bg : lv.fg; }
     int pw() { return bgPlane ? lv.bgW : lv.fgW; }
     int ph() { return bgPlane ? lv.bgH : lv.fgH; }
 
@@ -85,7 +85,7 @@ final class LevelView extends View {
         int cp = lv.chunkPx();
         float cs = cp * scale;
         int w = pw(), h = ph();
-        byte[] d = data();
+        int[] d = data();
         int x0 = Math.max(0, (int) Math.floor(-ox / cs)), y0 = Math.max(0, (int) Math.floor(-oy / cs));
         int x1 = Math.min(w - 1, (int) Math.floor((getWidth() - ox) / cs)), y1 = Math.min(h - 1, (int) Math.floor((getHeight() - oy) / cs));
         for (int y = y0; y <= y1; y++)
@@ -313,7 +313,7 @@ final class LevelView extends View {
         q.setStyle(Paint.Style.FILL);
         int cp = lv.chunkPx(), side = lv.chunkSide(), w = pw();
         float cs = cp * scale, bs = 16 * scale;
-        byte[] d = data();
+        int[] d = data();
         for (int y = y0; y <= y1; y++)
             for (int x = x0; x <= x1; x++) {
                 int ch = chunkOf(d[y * w + x] & 255);

@@ -28,6 +28,8 @@ final class LevelData {
     static final class Ring { int x, y; }
 
     Game game = Game.S2;
+    /** Tope de chunks de 256 px al convertir a S1/CD (incluye el chunk 0 en blanco); 0 = el del juego (128). */
+    static int chunkLimit = 0;
     int[] blocks = new int[0];        // 4 palabras por bloque
     int[] chunks = new int[0];        // chunkSide()² palabras por chunk
     int fgW, fgH, bgW, bgH;
@@ -453,6 +455,7 @@ final class LevelData {
             } else {                                               // 128 px → de 4 en 4 a 256 px, según cómo están colocados en el layout
                 int[][] pl = {fg, bg}; int[][] dim = {{fgW, fgH}, {bgW, bgH}};
                 int limit = 0x80;                                  // S1/CD: ids 0..$7F (el 0 es el chunk en blanco)
+                if (chunkLimit > 1 && chunkLimit < limit) limit = chunkLimit;   // tope propio (p. ej. por la RAM de chunks del hack); cuenta el chunk 0 en blanco
                 // El 2×2 puede empezar en cualquier chunk: se prueban las 4 alineaciones del FG y del BG y se elige la que
                 // da menos chunks de 256 px distintos (el FG se desplaza 128 px, y con él objetos, anillos, inicio y límites).
                 int bestF = 0, bestB = 0, bestN = Integer.MAX_VALUE;
@@ -505,7 +508,7 @@ final class LevelData {
                     pool.clear(); pool.addAll(np);
                     for (int[] pl2 : ids) for (int i = 0; i < pl2.length; i++) pl2[i] = map[pl2[i]];
                     log.append("ATENCIÓN: ").append(replaced).append(" chunks de 256 px no entraban (")
-                        .append(t == Game.SCD ? "Sonic CD" : "Sonic 1").append(" admite 128): se fundieron de a pares los más parecidos, empezando por los menos usados y dando prioridad al plano FG; revisá las zonas con detalle raro.\n");
+                        .append(chunkLimit > 1 && chunkLimit < 0x80 ? "tope elegido" : t == Game.SCD ? "Sonic CD" : "Sonic 1").append(": ").append(limit).append(" con el chunk 0 en blanco): se fundieron de a pares los más parecidos, empezando por los menos usados y dando prioridad al plano FG; revisá las zonas con detalle raro.\n");
                 }
                 int[][] outp = ids;
                 nfg = outp[0]; nfw = od[0][0]; nfh = od[0][1]; nbg = outp[1]; nbw = od[1][0]; nbh = od[1][1];

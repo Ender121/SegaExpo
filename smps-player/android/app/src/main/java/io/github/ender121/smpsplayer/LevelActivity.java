@@ -1423,6 +1423,7 @@ public class LevelActivity extends Activity {
 
     /** Pregunta en qué formato de juego guardar todo; si es otro distinto del abierto, se convierte. */
     void chooseSaveFormat() {
+        LevelData.chunkLimit = getSharedPreferences("lvl", MODE_PRIVATE).getInt("chunkLimit", LevelData.chunkLimit);
         final LevelData.Game[] all = LevelData.Game.values();
         final int cur = lv.game.ordinal();
         String[] items = new String[GAMES.length];
@@ -1434,7 +1435,26 @@ public class LevelActivity extends Activity {
                 saveTarget = all[pos < 0 ? cur : pos];
                 startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE);
             } })
+            .setNeutralButton("Límite de chunks…", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) { askChunkLimit(); } })
             .setNegativeButton("Cancelar", null).show();
+    }
+
+    /** Tope de chunks de 256 px para convertir a Sonic 1 / CD (se recuerda entre sesiones). */
+    void askChunkLimit() {
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        et.setText(String.valueOf(LevelData.chunkLimit));
+        new AlertDialog.Builder(this).setTitle("Máximo de chunks de 256 px")
+            .setMessage("Al convertir de un juego de chunks de 128 px a Sonic 1 / CD, el nivel se ajusta a este tope (cuenta el chunk 0 en blanco). 0 = el máximo del juego (128). Si tu hack tiene menos RAM para chunks, poné el número que entre.")
+            .setView(et)
+            .setPositiveButton("OK", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
+                int v = 0;
+                try { v = Math.max(0, Math.min(128, Integer.parseInt(et.getText().toString().trim()))); } catch (Exception e) { }
+                LevelData.chunkLimit = v;
+                getSharedPreferences("lvl", MODE_PRIVATE).edit().putInt("chunkLimit", v).apply();
+                chooseSaveFormat();
+            } })
+            .setNegativeButton("Cancelar", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) { chooseSaveFormat(); } }).show();
     }
 
     /** Guarda en otro formato de juego: convierte una copia del nivel y escribe un archivo por ranura, con las compresiones de ese juego. */

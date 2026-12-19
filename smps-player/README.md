@@ -255,7 +255,7 @@ Botón **Editor de paletas**: 4 líneas x 16 colores de Mega Drive (9 bits, 3 po
 ## Colisión al convertir de juego
 
 En «Colisión ▸» hay una opción nueva: **Abrir colisión de Chaotix (tipo por bloque)** (archivo de 2048 bytes del disasm, p. ej. `Collision (1, 2).bin`). Al usar «Guardar todo en carpeta» con otro juego de destino, además de convertir el nivel se escriben los archivos de colisión:
-- **Chaotix → S1/S2/S3K/CD:** Chaotix no tiene alturas ni ángulos, solo un tipo por bloque; todo tipo distinto de 0 pasa a bloque sólido completo (baldosa 1 = altura 16 en las 16 columnas). Se generan `Collision array 1/2.bin`, `Collision angles.bin` e índice (`Collision index.bin`, o `index 1/2` para S2/S3K). Los tipos especiales (2, 5, 6, 14–31, 51, 52 en Botanic Base) se toman como sólidos y se avisa; su significado real no está verificado.
+- **Chaotix → S1/S2/S3K/CD:** el byte por bloque de Chaotix es un índice a una tabla de baldosas de colisión de la ROM (`$92C000`/`$92D000`/`$92E000`: alturas, filas y ángulos): **0 = bloque sólido, 1 = vacío**, 2 o más = pendientes. Por ahora todo índice distinto de 1 pasa a bloque sólido completo (baldosa 1 = altura 16 en las 16 columnas), sin pendientes ni ángulos (los índices 2, 5, 6, 14–31, 51 y 52 de Botanic Base se avisan). Se generan `Collision array 1/2.bin`, `Collision angles.bin` e índice (`Collision index.bin`, o `index 1/2` para S2/S3K).
 - **S1/S2/S3K/CD → Chaotix:** el índice cargado se reduce a vacío/sólido (`Collision types.bin`).
 - **Entre juegos de Sonic:** se copian alturas, ángulos e índice cargados tal cual (el array 2 rotado no se genera).
 Probado con los archivos de Botanic Base; no con el juego corriendo.

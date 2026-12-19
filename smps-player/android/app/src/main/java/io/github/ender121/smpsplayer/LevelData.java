@@ -475,37 +475,37 @@ final class LevelData {
                     if (bounds != null) o.bounds = new int[] {bounds[0] + sx, bounds[1] + sx, bounds[2] + sy, bounds[3] + sy};
                     log.append("Los chunks se agruparon desplazando el layout ").append(sx).append(" px a la derecha y ").append(sy).append(" px hacia abajo (así salen menos chunks de 256 px); objetos, anillos, inicio y límites se movieron igual.\n");
                 }
-                if (pool.size() > limit) {                         // no entran: se reemplazan los menos usados por el más parecido
-                    int[] use = new int[pool.size()];
-                    for (int[] pl2 : ids) for (int v : pl2) use[v]++;
-                    java.util.ArrayList<Integer> order = new java.util.ArrayList<Integer>();
-                    for (int i = 1; i < pool.size(); i++) order.add(i);
-                    final int[] u = use;
-                    java.util.Collections.sort(order, new java.util.Comparator<Integer>() { public int compare(Integer a, Integer b) { return u[b] - u[a]; } });
-                    int[] map = new int[pool.size()];
-                    java.util.ArrayList<Integer> keep = new java.util.ArrayList<Integer>();
-                    keep.add(0);
-                    for (int i = 0; i < limit - 1; i++) keep.add(order.get(i));
-                    for (int i = 0; i < keep.size(); i++) map[keep.get(i)] = i;
-                    int replaced = 0, cells = 0;
-                    for (int i = limit - 1; i < order.size(); i++) {
-                        int old = order.get(i), best = 0, bd = Integer.MAX_VALUE;
-                        int[] a = pool.get(old);
-                        for (int ki = 0; ki < keep.size(); ki++) {
-                            int[] b2 = pool.get(keep.get(ki));
-                            int d = 0;
-                            for (int k = 0; k < 256 && d < bd; k++) if (a[k] != b2[k]) d += (a[k] & 0x3FF) != (b2[k] & 0x3FF) ? 4 : 1;
-                            if (d < bd) { bd = d; best = ki; }
+                if (pool.size() > limit) {                         // no entran: se funden de a pares los más parecidos y menos usados
+                    final int P = pool.size();
+                    long[] wt = new long[P];                       // peso = usos (el FG pesa 3 veces más que el BG)
+                    for (int v : ids[0]) wt[v] += 3;
+                    for (int v : ids[1]) wt[v] += 1;
+                    int[] parent = new int[P];
+                    boolean[] alive = new boolean[P];
+                    for (int i = 0; i < P; i++) { parent[i] = i; alive[i] = true; }
+                    int[] near = new int[P]; int[] nd = new int[P];
+                    for (int i = 1; i < P; i++) nearest(pool, alive, i, near, nd);
+                    int count = P, replaced = 0;
+                    long lost = 0;
+                    while (count > limit) {
+                        int a = -1; long bc = Long.MAX_VALUE;
+                        for (int i = 1; i < P; i++) if (alive[i]) {
+                            long c = wt[i] * nd[i];
+                            if (c < bc || c == bc && wt[i] < wt[a]) { bc = c; a = i; }
                         }
-                        map[old] = best; replaced++; cells += use[old];
+                        int b2 = near[a];
+                        alive[a] = false; parent[a] = b2; wt[b2] += wt[a]; count--; replaced++;
+                        if (nd[a] > 0) lost += wt[a];
+                        for (int i = 1; i < P; i++) if (alive[i] && near[i] == a) nearest(pool, alive, i, near, nd);
                     }
+                    int[] map = new int[P]; int[] newIdx = new int[P];
                     java.util.ArrayList<int[]> np = new java.util.ArrayList<int[]>();
-                    for (int ki : keep) np.add(pool.get(ki));
+                    for (int i = 0; i < P; i++) if (alive[i]) { newIdx[i] = np.size(); np.add(pool.get(i)); }
+                    for (int i = 0; i < P; i++) { int r = i; while (!alive[r]) r = parent[r]; map[i] = newIdx[r]; }
                     pool.clear(); pool.addAll(np);
                     for (int[] pl2 : ids) for (int i = 0; i < pl2.length; i++) pl2[i] = map[pl2[i]];
                     log.append("ATENCIÓN: ").append(replaced).append(" chunks de 256 px no entraban (")
-                        .append(t == Game.SCD ? "Sonic CD" : "Sonic 1").append(" admite 128) y se reemplazaron en ").append(cells)
-                        .append(" posiciones del layout por el chunk más parecido; revisá esas zonas.\n");
+                        .append(t == Game.SCD ? "Sonic CD" : "Sonic 1").append(" admite 128): se fundieron de a pares los más parecidos, empezando por los menos usados y dando prioridad al plano FG; revisá las zonas con detalle raro.\n");
                 }
                 int[][] outp = ids;
                 nfg = outp[0]; nfw = od[0][0]; nfh = od[0][1]; nbg = outp[1]; nbw = od[1][0]; nbh = od[1][1];
@@ -550,6 +550,18 @@ final class LevelData {
                 out[y * nw + x] = intern(pool, idx, c);
             }
         return out;
+    }
+
+    /** Chunk vivo más parecido a pool[i] (4 por bloque distinto, 1 por solo flips distintos); el 0 (en blanco) también cuenta. */
+    private static void nearest(java.util.ArrayList<int[]> pool, boolean[] alive, int i, int[] near, int[] nd) {
+        int[] a = pool.get(i); int best = 0, bd = Integer.MAX_VALUE;
+        for (int j = 0; j < pool.size(); j++) {
+            if (j == i || !alive[j]) continue;
+            int[] b = pool.get(j); int d = 0;
+            for (int k = 0; k < 256 && d < bd; k++) if (a[k] != b[k]) d += (a[k] & 0x3FF) != (b[k] & 0x3FF) ? 4 : 1;
+            if (d < bd) { bd = d; best = j; }
+        }
+        near[i] = best; nd[i] = bd;
     }
 
     private static int[] crop(int[] d, int w, int h, int nw, int nh) {

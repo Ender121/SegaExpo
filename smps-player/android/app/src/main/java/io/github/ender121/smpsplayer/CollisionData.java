@@ -5,6 +5,7 @@ final class CollisionData {
     static byte[] heights = new byte[4096];    // 256 baldosas × 16 columnas con signo
     static byte[] angles = new byte[256];
     static byte[] index = new byte[0];         // un byte por bloque 16×16 (vacío = sin cargar)
+    static byte[] kcTypes = new byte[0];       // Chaotix: un «tipo» de colisión por bloque (0 vacío, 1 sólido, otros especiales)
     static int sel = 1;                        // baldosa elegida
     static int block = 0;                      // bloque mostrado en la pantalla de colisión
 

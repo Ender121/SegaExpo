@@ -55,7 +55,7 @@ public class LevelActivity extends Activity {
     java.util.List<RomScan.Hit> hits = new java.util.ArrayList<RomScan.Hit>();
     int[] nextRom = null;                       // {desplazamiento, bytes comprimidos} del siguiente bloque cargado desde la ROM
     final int[] romOffSlot = new int[NSLOT], romLenSlot = new int[NSLOT];
-    static final int REQ_ROM = 400, REQ_TREE = 401, REQ_INFO_OPEN = 500, REQ_INFO_SAVE = 501, REQ_SONED = 600;
+    static final int REQ_ROM = 400, REQ_TREE = 401, REQ_KCCOL = 402, REQ_INFO_OPEN = 500, REQ_INFO_SAVE = 501, REQ_SONED = 600;
     { for (int i = 0; i < 3; i++) segs.add(new java.util.ArrayList<Seg>()); }
 
     static boolean isSeg(int s) { return s == TILES || s == BLOCKS || s == CHUNKS; }
@@ -296,6 +296,14 @@ public class LevelActivity extends Activity {
         try {
             if (req == REQ_ROM) { openRom(u); return; }
             if (req == REQ_TREE) { saveAllToTree(u, saveTarget); return; }
+            if (req == REQ_KCCOL) {
+                byte[] f = readAll(u);
+                CollisionData.kcTypes = f;
+                int sol = 0, sp = 0;
+                for (byte b : f) { if (b != 0) sol++; if ((b & 255) > 1) sp++; }
+                toast("Colisión de Chaotix cargada: " + f.length + " bloques, " + sol + " con colisión (" + sp + " de tipo especial)");
+                return;
+            }
             if (req == REQ_INFO_OPEN) { infoFile = readAll(u); infoName = displayName(u); infoLoadRecord(); infoDialog(); return; }
             if (req == REQ_INFO_SAVE) {
                 OutputStream os = getContentResolver().openOutputStream(u, "wt");
@@ -758,10 +766,11 @@ public class LevelActivity extends Activity {
     }
 
     void collisionMenu() {
-        final String[] it = {"Abrir alturas (array 1)…", "Abrir ángulos…", "Abrir índice bloque → colisión…", "Leer de la ROM…", "Editor de baldosas / guardar archivos"};
+        final String[] it = {"Abrir alturas (array 1)…", "Abrir ángulos…", "Abrir índice bloque → colisión…", "Leer de la ROM…", "Editor de baldosas / guardar archivos", "Abrir colisión de Chaotix (tipo por bloque)…"};
         new AlertDialog.Builder(this).setTitle("Colisión").setItems(it, new android.content.DialogInterface.OnClickListener() {
             public void onClick(android.content.DialogInterface d, int w) {
                 if (w == 3) { collisionFromRom(); return; }
+                if (w == 5) { pickFile(REQ_KCCOL); return; }
                 Intent i = new Intent(LevelActivity.this, CollisionActivity.class);
                 if (w < 3) i.putExtra("open", w + 1);
                 startActivity(i);
@@ -1407,6 +1416,22 @@ public class LevelActivity extends Activity {
                 rep.append(fn).append("  [").append(SLOT[s]).append(s == LAYFG && !c.sepLayout() ? " + BG" : "").append("]  ").append(GfxCodec.NAMES[fm[s]]).append(", ").append(out.length).append(" bytes\n");
                 count++;
             } catch (Exception e) { rep.append("Error en ").append(SLOT[s]).append(": ").append(e.getMessage()).append('\n'); }
+        }
+        // colisión
+        if (t != lv.game) {
+            java.util.LinkedHashMap<String, byte[]> cf = null;
+            if (lv.game == LevelData.Game.KC && CollisionData.kcTypes.length > 0) cf = ColConvert.fromKc(CollisionData.kcTypes, c.numBlocks(), t, log);
+            else if (lv.game != LevelData.Game.KC && t == LevelData.Game.KC && CollisionData.hasIndex()) {
+                cf = new java.util.LinkedHashMap<String, byte[]>();
+                cf.put("Collision types.bin", ColConvert.toKc(CollisionData.index, c.numBlocks(), log));
+            } else if (lv.game != LevelData.Game.KC && t != LevelData.Game.KC && CollisionData.hasIndex())
+                cf = ColConvert.copy(CollisionData.heights, CollisionData.angles, CollisionData.index, c.numBlocks(), t, log);
+            else if (lv.game == LevelData.Game.KC || t == LevelData.Game.KC || CollisionData.hasIndex()) log.append("Colisión: no hay colisión cargada para convertir (Colisión ▸ → abrir los archivos del juego de origen).\n");
+            if (cf != null) for (java.util.Map.Entry<String, byte[]> e : cf.entrySet()) {
+                writeInTree(parent, e.getKey(), e.getValue());
+                rep.append(e.getKey()).append("  [Colisión]  ").append(e.getValue().length).append(" bytes\n");
+                count++;
+            }
         }
         if (loaded[PAL]) rep.append("\nLa paleta no se convierte ni se guarda aquí.\n");
         rep.append("\nAvisos de la conversión:\n").append(log.length() == 0 ? "ninguno\n" : log.toString());

@@ -252,6 +252,14 @@ Botón **Editor de paletas**: 4 líneas x 16 colores de Mega Drive (9 bits, 3 po
 
 **Imágenes de objetos de SonED2** (menú *Objetos → Importar imágenes SonED2…*): el desensamblado de S1/S2 trae en `Utility Project Files/Legacy Utility Project Files.zip` las definiciones de objetos de SonED2 (`objdef/s1obj.lst` + hojas `.pcx`). Elegí ese `.zip` directamente (o el `.lst` y los `.pcx` sueltos, seleccionándolos juntos): la app lee el listado, recorta de las hojas el primer sprite de cada objeto y lo dibuja en el mapa en vez del cuadro de color. Se guardan por juego en el almacenamiento de la app; «Quitar imágenes SonED2» las borra. Un gráfico definido desde la ROM («Gráficos de objetos») tiene prioridad. Probado con los zips de s1disasm (47 objetos) y s2disasm (15 objetos).
 
+## Colisión al convertir de juego
+
+En «Colisión ▸» hay una opción nueva: **Abrir colisión de Chaotix (tipo por bloque)** (archivo de 2048 bytes del disasm, p. ej. `Collision (1, 2).bin`). Al usar «Guardar todo en carpeta» con otro juego de destino, además de convertir el nivel se escriben los archivos de colisión:
+- **Chaotix → S1/S2/S3K/CD:** Chaotix no tiene alturas ni ángulos, solo un tipo por bloque; todo tipo distinto de 0 pasa a bloque sólido completo (baldosa 1 = altura 16 en las 16 columnas). Se generan `Collision array 1/2.bin`, `Collision angles.bin` e índice (`Collision index.bin`, o `index 1/2` para S2/S3K). Los tipos especiales (2, 5, 6, 14–31, 51, 52 en Botanic Base) se toman como sólidos y se avisa; su significado real no está verificado.
+- **S1/S2/S3K/CD → Chaotix:** el índice cargado se reduce a vacío/sólido (`Collision types.bin`).
+- **Entre juegos de Sonic:** se copian alturas, ángulos e índice cargados tal cual (el array 2 rotado no se genera).
+Probado con los archivos de Botanic Base; no con el juego corriendo.
+
 ## Sonic Spinball (parcial)
 
 Compresión **SSC** de Spinball (LZSS con ventana de 4096 bytes, formato de SpinTool de Eggplant891) disponible como formato más en todos los selectores de compresión (extensión `.ssc`): se pueden abrir y guardar los tilesets de los niveles de Spinball como baldosas. El compresor busca repeticiones (SpinTool solo escribe literales), así que lo guardado ocupa menos y lo lee igual; pasa pruebas de ida y vuelta, pero **no está probado con una ROM real de Spinball**. Los niveles de Spinball (pinceles de 4×4 baldosas con flips por instancia, hasta 1024 pinceles, ancho del layout en una tabla de la ROM, objetos y colisión por splines) no encajan en el modelo bloque/chunk de 1 byte por celda de este editor, así que todavía **no hay modo «Sonic Spinball» en el editor de niveles**; para eso usá SpinTool.

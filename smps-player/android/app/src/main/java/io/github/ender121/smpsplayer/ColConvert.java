@@ -20,31 +20,60 @@ final class ColConvert {
 
     private static boolean twoIndexes(LevelData.Game t) { return t == LevelData.Game.S2 || t == LevelData.Game.S3K || t == LevelData.Game.S2NA; }
 
-    /** Chaotix → archivos de colisión del juego t (nombre → contenido). */
-    static LinkedHashMap<String, byte[]> fromKc(byte[] types, int numBlocks, LevelData.Game t, StringBuilder log) {
+    private static boolean any(byte[] b, int n) { if (b == null || b.length < n) return false; for (int i = 0; i < n; i++) if (b[i] != 0) return true; return false; }
+
+    /** Intercambia las baldosas 0 y 1 (en Chaotix 0 = lleno y 1 = vacío; en Sonic la baldosa 0 es la vacía). */
+    private static byte[] swap01(byte[] src, int entry, int n) {
+        byte[] o = Arrays.copyOf(src, n);
+        for (int i = 0; i < entry; i++) { byte t = o[i]; o[i] = o[entry + i]; o[entry + i] = t; }
+        return o;
+    }
+
+    /**
+     * Chaotix → archivos de colisión del juego t (nombre → contenido). Si se cargaron las tablas de Chaotix
+     * (alturas HMaps, rotadas HMapsR y ángulos Angles, 4096 + 4096 + 256 bytes) se usan para conservar las pendientes;
+     * si no, todo bloque con colisión pasa a bloque completo.
+     */
+    static LinkedHashMap<String, byte[]> fromKc(byte[] types, int numBlocks, LevelData.Game t, StringBuilder log,
+                                                byte[] kcH, byte[] kcR, byte[] kcA) {
         LinkedHashMap<String, byte[]> out = new LinkedHashMap<String, byte[]>();
+        boolean tables = any(kcH, 4096);
         byte[] idx = new byte[numBlocks];
-        int solid = 0, special = 0;
+        int solid = 0, special = 0, flips = 0;
         boolean[] seen = new boolean[256];
         for (int b = 0; b < numBlocks; b++) {
             int ty = b < types.length ? types[b] & 255 : 1;
-            if (ty != 1) { idx[b] = 1; solid++; }      // en Chaotix: 1 = vacío; 0 = lleno; el resto, pendientes
+            if (ty != 1) solid++;
             if (ty > 1) { special++; seen[ty] = true; }
+            if (ty >= 0xF0) flips++;
+            if (tables) idx[b] = (byte) (ty == 0 ? 1 : ty == 1 ? 0 : ty);   // 0 y 1 se intercambian para que 0 sea vacío como en Sonic
+            else idx[b] = (byte) (ty != 1 ? 1 : 0);
         }
-        out.put("Collision array 1.bin", fullBlockHeights());
-        out.put("Collision array 2.bin", fullBlockHeights());
-        out.put("Collision angles.bin", new byte[256]);
+        if (tables) {
+            out.put("Collision array 1.bin", swap01(kcH, 16, 4096));
+            out.put("Collision array 2.bin", swap01(any(kcR, 4096) ? kcR : kcH, 16, 4096));
+            out.put("Collision angles.bin", any(kcA, 256) ? swap01(kcA, 1, 256) : new byte[256]);
+        } else {
+            out.put("Collision array 1.bin", fullBlockHeights());
+            out.put("Collision array 2.bin", fullBlockHeights());
+            out.put("Collision angles.bin", new byte[256]);
+        }
         if (twoIndexes(t)) { out.put("Collision index 1.bin", idx); out.put("Collision index 2.bin", idx.clone()); }
         else out.put("Collision index.bin", idx);
-        log.append("Colisión de Chaotix: En Chaotix el índice 1 es vacío y el 0 es sólido; las alturas y ángulos están en tablas de la ROM que no se leen acá. Todo bloque con índice distinto de 1 pasa a bloque sólido completo (").append(solid).append(" de ").append(numBlocks).append("), sin pendientes.\n");
-        if (special > 0) {
-            StringBuilder sb = new StringBuilder();
-            for (int i = 2; i < 256; i++) if (seen[i]) sb.append(sb.length() > 0 ? ", " : "").append(i);
-            log.append("   ").append(special).append(" bloques tienen tipos especiales de Chaotix (").append(sb).append("); son pendientes en Chaotix; se tomaron como sólidos completos y conviene revisarlos.\n");
+        if (tables) {
+            log.append("Colisión de Chaotix: se usaron las tablas de alturas y ángulos de Chaotix (baldosas 0 y 1 intercambiadas: 0 = vacío, 1 = lleno). ").append(solid).append(" de ").append(numBlocks).append(" bloques con colisión.\n");
+            if (!any(kcR, 4096)) log.append("   No se cargó la tabla rotada (HMapsR): el array 2 es copia del array 1 y las paredes no serán exactas.\n");
+            if (!any(kcA, 256)) log.append("   No se cargaron los ángulos: quedan en 0.\n");
+            if (flips > 0) log.append("   ").append(flips).append(" bloques usan índices ≥ $F0 (Chaotix los gira/espeja en juego): Sonic no lo hace, revisalos.\n");
+        } else {
+            log.append("Colisión de Chaotix: sin tablas cargadas, todo índice distinto de 1 (1 = vacío en Chaotix) pasa a bloque sólido completo (").append(solid).append(" de ").append(numBlocks).append("), sin pendientes. Cargá las tablas de Chaotix (HMaps, HMapsR, Angles) para conservarlas.\n");
+            if (special > 0) {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 2; i < 256; i++) if (seen[i]) sb.append(sb.length() > 0 ? ", " : "").append(i);
+                log.append("   ").append(special).append(" bloques son pendientes en Chaotix (").append(sb).append("); se tomaron como sólidos completos.\n");
+            }
         }
-        if (types.length > numBlocks) {
-            for (int i = numBlocks; i < types.length; i++) if (types[i] != 1) { log.append("   Hay tipos de colisión para bloques que no existen en el nivel (a partir del ").append(numBlocks).append("): se ignoraron.\n"); break; }
-        }
+        if (types.length > 1024) log.append("   El archivo trae 2 planos de colisión de 1024 bloques; se usó solo el primero (los bloques del plano 2 no se convierten).\n");
         return out;
     }
 

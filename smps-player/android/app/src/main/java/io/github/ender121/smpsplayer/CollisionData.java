@@ -6,6 +6,7 @@ final class CollisionData {
     static byte[] angles = new byte[256];
     static byte[] index = new byte[0];         // un byte por bloque 16×16 (vacío = sin cargar)
     static byte[] kcTypes = new byte[0];       // Chaotix: un «tipo» de colisión por bloque (0 sólido, 1 vacío, otros = pendientes)
+    static byte[] kcRot = new byte[0];         // Chaotix: tabla de alturas rotadas (HMapsR.bin)
     static int sel = 1;                        // baldosa elegida
     static int block = 0;                      // bloque mostrado en la pantalla de colisión
 

@@ -187,31 +187,33 @@ final class LevelEditors {
         o1.addView(fx); o1.addView(fy);
         box.addView(o1);
         String[] sol = {"nada", "arriba", "lados/abajo", "todo"};
-        final boolean s1 = lv.s1();
+        final boolean s1 = lv.s1(), sp = lv.spin();
         LinearLayout o2 = new LinearLayout(A);
         final Spinner top = spinner(sol, s1 ? (word >> 13) & 3 : (word >> 12) & 3), lrb = spinner(sol, (word >> 14) & 3);
         o2.addView(top, new LinearLayout.LayoutParams(0, -2, 1f));
         if (!s1) o2.addView(lrb, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView tv = new TextView(A);
         tv.setText(s1 ? "Solidez" : "Solidez (plano 1 · plano 2)");
-        box.addView(tv); box.addView(o2);
+        if (!sp) { box.addView(tv); box.addView(o2); }
         final PickGrid g = new PickGrid(A);
         g.set(blockSheet(16, fx.isChecked(), fy.isChecked()), 16, 16, lv.numBlocks());
-        g.sel = word & 0x3FF;
-        g.listener = new PickGrid.Pick() { public void pick(int i) { if (i >= 0) st[0] = (st[0] & ~0x3FF) | i; } };
+        final int bm = lv.blockMask();
+        g.sel = word & bm;
+        g.listener = new PickGrid.Pick() { public void pick(int i) { if (i >= 0) st[0] = (st[0] & ~bm) | i; } };
         CompoundButton.OnCheckedChangeListener cl2 = new CompoundButton.OnCheckedChangeListener() { public void onCheckedChanged(CompoundButton b, boolean c) { g.set(blockSheet(16, fx.isChecked(), fy.isChecked()), 16, 16, lv.numBlocks()); } };
         fx.setOnCheckedChangeListener(cl2); fy.setOnCheckedChangeListener(cl2);
         Button eb = new Button(A);
         eb.setText("Editar el bloque elegido"); eb.setAllCaps(false);
         eb.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            blockEditor(g.sel >= 0 ? g.sel : st[0] & 0x3FF, new Runnable() { public void run() { g.set(blockSheet(16, fx.isChecked(), fy.isChecked()), 16, 16, lv.numBlocks()); } });
+            blockEditor(g.sel >= 0 ? g.sel : st[0] & bm, new Runnable() { public void run() { g.set(blockSheet(16, fx.isChecked(), fy.isChecked()), 16, 16, lv.numBlocks()); } });
         } });
         box.addView(eb);
         box.addView(g);
         new AlertDialog.Builder(A).setTitle("Bloque").setView(scroll(box))
             .setPositiveButton("Aceptar", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
-                int r = (st[0] & 0x3FF) | (fx.isChecked() ? lv.chunkFlipXMask() : 0) | (fy.isChecked() ? lv.chunkFlipYMask() : 0);
-                if (s1) r |= top.getSelectedItemPosition() << 13;
+                int r = (st[0] & bm) | (fx.isChecked() ? lv.chunkFlipXMask() : 0) | (fy.isChecked() ? lv.chunkFlipYMask() : 0);
+                if (sp) { /* Spinball: sin bits de solidez */ }
+                else if (s1) r |= top.getSelectedItemPosition() << 13;
                 else r |= (top.getSelectedItemPosition() << 12) | (lrb.getSelectedItemPosition() << 14);
                 cb.word(r);
             } }).setNegativeButton("Cancelar", null).show();

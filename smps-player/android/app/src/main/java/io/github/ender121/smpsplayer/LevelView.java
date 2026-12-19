@@ -61,7 +61,7 @@ final class LevelView extends View {
     int ph() { return bgPlane ? lv.bgH : lv.fgH; }
 
     /** Valor de layout -> índice de chunk (en S1 el 0 es vacío y el resto va desplazado una posición). */
-    int chunkOf(int v) { return lv.s1() ? (v & 0x7F) - 1 : v & 0xFF; }
+    int chunkOf(int v) { return lv.cellChunk(v); }
 
     void invalidateAll() { cache.clear(); invalidate(); }
     void invalidateChunk(int chunk) { cache.remove(chunk); invalidate(); }
@@ -90,12 +90,17 @@ final class LevelView extends View {
         int x1 = Math.min(w - 1, (int) Math.floor((getWidth() - ox) / cs)), y1 = Math.min(h - 1, (int) Math.floor((getHeight() - oy) / cs));
         for (int y = y0; y <= y1; y++)
             for (int x = x0; x <= x1; x++) {
-                int cv0 = d[y * w + x] & 255;
+                int cv0 = d[y * w + x];
                 int ch = chunkOf(cv0);
                 Bitmap b = bmp(ch);
                 src.set(0, 0, cp, cp);
                 dst.set(Math.round(ox + x * cs), Math.round(oy + y * cs), Math.round(ox + (x + 1) * cs), Math.round(oy + (y + 1) * cs));
-                cv.drawBitmap(b, src, dst, p);
+                if (lv.spin() && (cv0 & (LevelData.SPIN_FLIPH | LevelData.SPIN_FLIPV)) != 0) {
+                    cv.save();
+                    cv.scale((cv0 & LevelData.SPIN_FLIPH) != 0 ? -1 : 1, (cv0 & LevelData.SPIN_FLIPV) != 0 ? -1 : 1, (dst.left + dst.right) / 2f, (dst.top + dst.bottom) / 2f);
+                    cv.drawBitmap(b, src, dst, p);
+                    cv.restore();
+                } else cv.drawBitmap(b, src, dst, p);
                 if (lv.s1() && (cv0 & 0x80) != 0 && cs > 12) {
                     line.setColor(0xFFFFD000);
                     cv.drawRect(dst.left + 2, dst.top + 2, dst.left + 2 + Math.max(6, cs / 8), dst.top + 2 + Math.max(6, cs / 8), line);
@@ -256,7 +261,7 @@ final class LevelView extends View {
         int cp = lv.chunkPx();
         int cx = (int) Math.floor(lx / cp), cy = (int) Math.floor(ly / cp);
         if (cx < 0 || cy < 0 || cx >= pw() || cy >= ph()) return -1;
-        int ch = chunkOf(data()[cy * pw() + cx] & 255);
+        int ch = chunkOf(data()[cy * pw() + cx]);
         if (ch < 0 || ch >= lv.numChunks()) return -1;
         int side = lv.chunkSide();
         int bx = (int) ((lx - cx * cp) / 16), by = (int) ((ly - cy * cp) / 16);
@@ -308,7 +313,7 @@ final class LevelView extends View {
     }
 
     private void drawCollision(Canvas cv, int x0, int y0, int x1, int y1) {
-        if (!CollisionData.hasIndex() || scale < 0.4f) return;
+        if (lv.spin() || !CollisionData.hasIndex() || scale < 0.4f) return;
         Paint q = new Paint();
         q.setStyle(Paint.Style.FILL);
         int cp = lv.chunkPx(), side = lv.chunkSide(), w = pw();
@@ -316,7 +321,7 @@ final class LevelView extends View {
         int[] d = data();
         for (int y = y0; y <= y1; y++)
             for (int x = x0; x <= x1; x++) {
-                int ch = chunkOf(d[y * w + x] & 255);
+                int ch = chunkOf(d[y * w + x]);
                 if (ch < 0 || ch >= lv.numChunks()) continue;
                 int base = ch * lv.chunkWords();
                 for (int by = 0; by < side; by++) {

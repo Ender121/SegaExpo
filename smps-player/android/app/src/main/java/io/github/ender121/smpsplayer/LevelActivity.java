@@ -31,7 +31,7 @@ public class LevelActivity extends Activity {
     static final int TILES = 0, BLOCKS = 1, CHUNKS = 2, LAYFG = 3, LAYBG = 4, OBJS = 5, RINGS = 6, PAL = 7, NSLOT = 8;
     static final String[] SLOT = {"Baldosas", "Bloques 16×16", "Chunks", "Layout", "Layout BG", "Objetos", "Anillos", "Paleta"};
     static final int REQ_OPEN = 100, REQ_SAVE = 200, REQ_ADD = 300;
-    static final String[] GAMES = {"Sonic 1", "Sonic 2", "Sonic 3 & Knuckles", "Sonic CD", "Knuckles' Chaotix", "Sonic 2 Nick Arcade (prototipo)"};
+    static final String[] GAMES = {"Sonic 1", "Sonic 2", "Sonic 3 & Knuckles", "Sonic CD", "Knuckles' Chaotix", "Sonic 2 Nick Arcade (prototipo)", "Sonic Spinball"};
 
     LevelData lv = new LevelData(LevelData.Game.S2);
     LevelRenderer rn = new LevelRenderer(lv);
@@ -60,10 +60,12 @@ public class LevelActivity extends Activity {
 
     static boolean isSeg(int s) { return s == TILES || s == BLOCKS || s == CHUNKS; }
     static final String[] UNIT = {"baldosas", "bloques", "chunks"};
+    Button flipHBtn, flipVBtn;
+    int selFlip = 0;     // Spinball: flips (H/V) con los que se pinta el pincel activo
 
-    int unitBytes(int s) { return s == TILES ? 32 : s == BLOCKS ? 8 : lv.chunkWords() * 2; }
-    byte[] whole(int s) { return s == TILES ? rn.tiles : s == BLOCKS ? LevelData.bytes(lv.blocks) : LevelData.bytes(lv.chunks); }
-    void putWhole(int s, byte[] w) { if (s == TILES) rn.tiles = w; else if (s == BLOCKS) lv.setBlocks(w); else lv.setChunks(w); }
+    int unitBytes(int s) { return s == TILES ? 32 : s == BLOCKS ? (lv.spin() ? 32 : 8) : lv.chunkWords() * 2; }
+    byte[] whole(int s) { return s == TILES ? rn.tiles : s == BLOCKS ? (lv.spin() ? lv.encodeBrushes() : LevelData.bytes(lv.blocks)) : LevelData.bytes(lv.chunks); }
+    void putWhole(int s, byte[] w) throws Exception { if (s == TILES) rn.tiles = w; else if (s == BLOCKS) { if (lv.spin()) lv.setBrushes(w); else lv.setBlocks(w); } else lv.setChunks(w); }
 
     final LevelEditors editors = new LevelEditors(this);
     LevelView view;
@@ -152,6 +154,10 @@ public class LevelActivity extends Activity {
         tools4.addView(btn("Voltear ↕", new View.OnClickListener() { public void onClick(View v) { flipSel(false); } }), wc());
         tools4.addView(btn("↶ Deshacer", new View.OnClickListener() { public void onClick(View v) { undoLayout(); } }), wc());
         tools4.addView(btn("↷ Rehacer", new View.OnClickListener() { public void onClick(View v) { redoLayout(); } }), wc());
+        flipHBtn = btn("Flip H: no", new View.OnClickListener() { public void onClick(View v) { selFlip ^= LevelData.SPIN_FLIPH; flipHBtn.setText("Flip H: " + ((selFlip & LevelData.SPIN_FLIPH) != 0 ? "sí" : "no")); } });
+        flipVBtn = btn("Flip V: no", new View.OnClickListener() { public void onClick(View v) { selFlip ^= LevelData.SPIN_FLIPV; flipVBtn.setText("Flip V: " + ((selFlip & LevelData.SPIN_FLIPV) != 0 ? "sí" : "no")); } });
+        tools4.addView(flipHBtn, wc());
+        tools4.addView(flipVBtn, wc());
         tools4.addView(btn("Rejilla", new View.OnClickListener() { public void onClick(View v) { view.grid = !view.grid; view.invalidate(); } }), wc());
         tools4.addView(tb("Inicio", LevelView.START), wc());
         tools4.addView(btn("Datos del nivel", new View.OnClickListener() { public void onClick(View v) { infoDialog(); } }), wc());
@@ -226,11 +232,16 @@ public class LevelActivity extends Activity {
         for (int i = 0; i < 3; i++) segs.get(i).clear();
         undoS.clear(); redoS.clear();
         for (int s = 0; s < NSLOT; s++) { uris[s] = null; names[s] = null; loaded[s] = false; dirty[s] = false; }
+        SLOT[BLOCKS] = lv.spin() ? "Pinceles 4×4" : "Bloques 16×16";
+        UNIT[BLOCKS] = lv.spin() ? "pinceles" : "bloques";
+        selFlip = 0; selValue = lv.s1() ? 1 : 0;
+        flipHBtn.setVisibility(lv.spin() ? View.VISIBLE : View.GONE); flipVBtn.setVisibility(lv.spin() ? View.VISIBLE : View.GONE);
+        flipHBtn.setText("Flip H: no"); flipVBtn.setText("Flip V: no");
         int[] def = defaults(g);
         for (int s = 0; s < NSLOT; s++) {
             fmtSp[s].setSelection(def[s]);
             openBtn[s].setText(SLOT[s] + (lv.sepLayout() && s == LAYFG ? " FG" : ""));
-            rows[s].setVisibility(s == LAYBG && !lv.sepLayout() || s == RINGS && lv.noRingFile() ? View.GONE : View.VISIBLE);
+            rows[s].setVisibility(s == LAYBG && !lv.sepLayout() || s == RINGS && lv.noRingFile() || lv.spin() && (s == CHUNKS || s == LAYBG || s == OBJS || s == RINGS) ? View.GONE : View.VISIBLE);
         }
         view.invalidateAll();
         rebuildStrip();
@@ -242,6 +253,7 @@ public class LevelActivity extends Activity {
         switch (g) {
             case S1:  return new int[] {N, E, K, R, R, R, R, R};
             case S2:  return new int[] {N, K, K, K, R, R, R, R};
+            case SPIN: return new int[] {GfxCodec.SSC, R, R, R, R, R, R, R};   // Spinball: baldosas SSC; pinceles y layout sin comprimir
             case S2NA: return new int[] {N, R, R, R, R, R, R, R};  // Nick Arcade: baldosas Nemesis; bloques, chunks y layouts sin comprimir (como en SonLVL)
             case SCD: return new int[] {N, N, R, R, R, R, R, R};     // Sonic CD: baldosas y bloques Nemesis, chunks sin comprimir
             case KC:  return new int[] {N, E, E, E, E, R, R, R};     // Chaotix: baldosas Nemesis; bloques, chunks y layouts Enigma (según el desensamblado de sonicretro/chaotix)
@@ -346,7 +358,9 @@ public class LevelActivity extends Activity {
         if (isSeg(s)) { placeSeg(s, u, name, d, 0, true); return; }
         switch (s) {
             case LAYFG:
-                if (lv.game == LevelData.Game.KC) {
+                if (lv.spin()) {
+                    loadSpinLayout(d);
+                } else if (lv.game == LevelData.Game.KC) {
                     loadKcLayout(false, d);
                 } else if (lv.sepLayout()) {
                     int[] wh = new int[2]; int[][] pl = new int[1][];
@@ -399,6 +413,31 @@ public class LevelActivity extends Activity {
             .setNegativeButton("Dejar", null).show();
     }
 
+    /** Spinball: el layout son palabras sin cabecera; el ancho no está en el archivo (se adivina y se puede cambiar). */
+    void loadSpinLayout(byte[] d) {
+        final byte[] raw = d.clone();
+        int w = LevelData.guessSpinWidth(raw.length / 2);
+        int[] wh = new int[2]; int[][] pl = new int[1][];
+        LevelData.parseLayoutSpin(raw, w, wh, pl);
+        lv.fgW = wh[0]; lv.fgH = wh[1]; lv.fg = pl[0];
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        et.setText(String.valueOf(w));
+        new AlertDialog.Builder(this).setTitle("Ancho del layout (pinceles de 64 px)")
+            .setMessage(raw.length / 2 + " celdas. El ancho no está en el archivo: probá hasta que el nivel se vea bien.")
+            .setView(et)
+            .setPositiveButton("OK", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface di, int which) {
+                try {
+                    int nw = Math.max(1, Math.min(1024, Integer.parseInt(et.getText().toString().trim())));
+                    int[] a = new int[2]; int[][] b = new int[1][];
+                    LevelData.parseLayoutSpin(raw, nw, a, b);
+                    lv.fgW = a[0]; lv.fgH = a[1]; lv.fg = b[0];
+                    view.invalidateAll(); view.fit(); updateStatus();
+                } catch (Exception e) { Toast.makeText(LevelActivity.this, "Ancho no válido", Toast.LENGTH_SHORT).show(); }
+            } })
+            .setNegativeButton("Dejar", null).show();
+    }
+
     /** Descomprime un archivo de ranura segmentada con el formato elegido (si no coincide, lo abre crudo). */
     byte[] decodeSeg(int s, byte[] f, String name) {
         int want = fmtSp[s].getSelectedItemPosition();
@@ -440,6 +479,7 @@ public class LevelActivity extends Activity {
         if (nextRom != null) { g.romOff = nextRom[0]; g.romComp = nextRom[1]; nextRom = null; }
         l.add(g);
         loaded[s] = true; dirty[s] = false;
+        if (lv.spin() && s == BLOCKS) loaded[CHUNKS] = true;
         StringBuilder sb = new StringBuilder(SLOT[s] + ": ");
         for (int i = 0; i < l.size(); i++) sb.append(i > 0 ? " + " : "").append(l.get(i).name);
         openBtn[s].setText(sb.toString());
@@ -463,6 +503,7 @@ public class LevelActivity extends Activity {
             case BLOCKS: return GfxCodec.encode(fmt, LevelData.bytes(L.blocks));
             case CHUNKS: return GfxCodec.encode(fmt, LevelData.bytes(L.chunks));
             case LAYFG:
+                if (L.spin()) return LevelData.encodeLayoutSpin(L.fgW, L.fgH, L.fg);
                 if (L.game == LevelData.Game.KC) return GfxCodec.encode(fmt, LevelData.fromCells(L.fg, L.fgW * L.fgH));
                 if (L.sepLayout()) return LevelData.encodeLayoutS1(L.fgW, L.fgH, L.fg);
                 return GfxCodec.encode(fmt, L.game == LevelData.Game.S2 ? L.encodeLayoutS2() : L.encodeLayoutS3K());
@@ -889,7 +930,7 @@ public class LevelActivity extends Activity {
         dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate();
     }
 
-    int paintValue(int old) { return lv.s1() ? (selValue & 0x7F) | (old & 0x80) : selValue & 0xFF; }
+    int paintValue(int old) { return lv.spin() ? lv.cellOf(selValue, selFlip) : lv.s1() ? (selValue & 0x7F) | (old & 0x80) : selValue & 0xFF; }
 
     void fillSel(boolean withChunk) {
         int[] r = selRect();
@@ -915,7 +956,7 @@ public class LevelActivity extends Activity {
             for (int i = 0; i < n && same; i++) if (lv.chunks[k * n + i] != w[i]) same = false;
             if (same) return k;
         }
-        int maxc = lv.s1() ? 0x7F : 0x100;
+        int maxc = lv.maxChunks();
         if (cnt >= maxc) return -1;
         int[] nc = java.util.Arrays.copyOf(lv.chunks, lv.chunks.length + n);
         System.arraycopy(w, 0, nc, lv.chunks.length, n);
@@ -931,11 +972,18 @@ public class LevelActivity extends Activity {
         int sw = r[2] - r[0] + 1, sh = r[3] - r[1] + 1;
         int[] t = new int[sw * sh];
         for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) t[y * sw + x] = d[(r[1] + y) * w + r[0] + x];
+        if (lv.spin()) {                 // Spinball: el flip es de la celda, no hace falta crear pinceles espejados
+            for (int i = 0; i < t.length; i++) t[i] ^= horizontal ? LevelData.SPIN_FLIPH : LevelData.SPIN_FLIPV;
+            for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++)
+                d[(r[1] + y) * w + r[0] + x] = horizontal ? t[y * sw + (sw - 1 - x)] : t[(sh - 1 - y) * sw + x];
+            dirty[LAYFG] = dirty[LAYBG] = true; view.invalidateAll();
+            return;
+        }
         // 1) los chunks también se espejan (copias con flips), si no solo cambiaría el orden de las celdas
         java.util.HashMap<Integer, Integer> map = new java.util.HashMap<Integer, Integer>();
         boolean full = false, madeNew = false;
         for (int i = 0; i < t.length; i++) {
-            int v = t[i] & 255, c = view.chunkOf(v);
+            int v = t[i], c = view.chunkOf(v);
             if (c < 0 || c >= lv.numChunks()) continue;
             if (!map.containsKey(c)) {
                 int before = lv.numChunks();
@@ -957,13 +1005,13 @@ public class LevelActivity extends Activity {
 
     void floodFill(int cx, int cy) {
         int[] d = view.data(); int w = view.pw(), h = view.ph();
-        int target = d[cy * w + cx] & 255, nv = paintValue(target);
+        int target = d[cy * w + cx], nv = paintValue(target);
         if (target == nv) return;
         int[] stack = new int[w * h + 1]; int sp = 0;
         stack[sp++] = cy * w + cx;
         while (sp > 0) {
             int i = stack[--sp];
-            if ((d[i] & 255) != target) continue;
+            if (d[i] != target) continue;
             d[i] = nv;
             int x = i % w, y = i / w;
             if (x > 0) stack[sp++] = i - 1;
@@ -1585,10 +1633,10 @@ public class LevelActivity extends Activity {
         } else if (tool == LevelView.ERASE) {
             if (d[i] != 0) { d[i] = 0; dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate(); }
         } else if (tool == LevelView.PAINT) {
-            int nv = lv.s1() ? (selValue & 0x7F) | (d[i] & 0x80) : selValue & 0xFF;
-            if ((d[i] & 255) != nv) { d[i] = nv; dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate(); }
+            int nv = paintValue(d[i]);
+            if (d[i] != nv) { d[i] = nv; dirty[LAYFG] = dirty[LAYBG] = true; view.invalidate(); }
         } else if (tool == LevelView.PICK) {
-            select(lv.s1() ? d[i] & 0x7F : d[i] & 0xFF);
+            pickCell(d[i]);
         } else if (tool == LevelView.FILL) {
             floodFill(cx, cy);
         } else if (tool == LevelView.PASTE) {
@@ -1597,11 +1645,21 @@ public class LevelActivity extends Activity {
         updateStatus();
     }
 
+    void pickCell(int v) {
+        if (lv.spin()) {
+            selFlip = lv.cellFlags(v);
+            flipHBtn.setText("Flip H: " + ((selFlip & LevelData.SPIN_FLIPH) != 0 ? "sí" : "no"));
+            flipVBtn.setText("Flip V: " + ((selFlip & LevelData.SPIN_FLIPV) != 0 ? "sí" : "no"));
+            select(lv.cellChunk(v));
+        } else select(lv.s1() ? v & 0x7F : v & 0xFF);
+    }
+
     void toast(String m) { Toast.makeText(this, m, Toast.LENGTH_SHORT).show(); }
 
     /** Los editores avisan aquí cuando cambian los datos de una ranura. */
     void edited(int slot) {
         dirty[slot] = true;
+        if (lv.spin() && slot == CHUNKS) dirty[BLOCKS] = true;
         view.invalidateAll();
         rebuildStrip();
         updateStatus();
@@ -1632,10 +1690,9 @@ public class LevelActivity extends Activity {
         boolean s1 = lv.s1();
         for (int[] pl : new int[][] { lv.fg, lv.bg })
             for (int i = 0; i < pl.length; i++) {
-                int b = pl[i] & 255, flag = s1 ? b & 0x80 : 0, v = s1 ? b & 0x7F : b;
-                int ci = s1 ? v - 1 : v;
-                if (ci == c) v = 0; else if (ci > c) v--;
-                pl[i] = v | flag;
+                int ci = lv.cellChunk(pl[i]);
+                if (ci == c) ci = s1 ? -1 : 0; else if (ci > c) ci--;
+                pl[i] = lv.cellOf(ci, pl[i]);
             }
         dirty[LAYFG] = dirty[LAYBG] = true;
         int max = lv.numChunks() - 1 + (s1 ? 1 : 0);
@@ -1698,7 +1755,7 @@ public class LevelActivity extends Activity {
         final int[] use = new int[n];
         boolean s1 = lv.s1();
         for (int[] pl : new int[][] { lv.fg, lv.bg })
-            for (int i = 0; i < pl.length; i++) { int ci = view.chunkOf(pl[i] & 255); if (ci >= 0 && ci < n) use[ci]++; }
+            for (int i = 0; i < pl.length; i++) { int ci = view.chunkOf(pl[i]); if (ci >= 0 && ci < n) use[ci]++; }
         Integer[] idx = new Integer[n];
         for (int i = 0; i < n; i++) idx[i] = i;
         java.util.Arrays.sort(idx, new java.util.Comparator<Integer>() {
@@ -1721,10 +1778,8 @@ public class LevelActivity extends Activity {
         undoS.clear(); redoS.clear();      // el historial del layout ya no coincide con los chunks
         for (int[] pl : new int[][] { lv.fg, lv.bg })
             for (int i = 0; i < pl.length; i++) {
-                int b = pl[i] & 255, flag = s1 ? b & 0x80 : 0, v = s1 ? b & 0x7F : b;
-                int ci = s1 ? v - 1 : v;
-                if (ci >= 0 && ci < n) v = s1 ? remap[ci] + 1 : remap[ci];
-                pl[i] = v | flag;
+                int ci = lv.cellChunk(pl[i]);
+                if (ci >= 0 && ci < n) pl[i] = lv.cellOf(remap[ci], pl[i]);
             }
         dirty[LAYFG] = dirty[LAYBG] = true;
         edited(CHUNKS);
@@ -1737,7 +1792,7 @@ public class LevelActivity extends Activity {
         int n = lv.chunkWords();
         int c = view.chunkOf(selValue);
         if (c < 0 || c >= lv.numChunks()) { toast("Elegí un chunk"); return; }
-        int maxc = lv.s1() ? 0x7F : 0x100;
+        int maxc = lv.maxChunks();
         if (lv.numChunks() >= maxc) { toast("Ya hay el máximo de chunks (" + maxc + ")"); return; }
         int[] nc = java.util.Arrays.copyOf(lv.chunks, lv.chunks.length + n);
         System.arraycopy(lv.chunks, c * n, nc, lv.chunks.length, n);

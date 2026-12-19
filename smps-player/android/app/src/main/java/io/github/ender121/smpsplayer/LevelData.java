@@ -13,7 +13,7 @@ import java.util.List;
  *  - objetos: 6 bytes (x, y+flips, id+bit de respawn, subtipo); anillos: 4 bytes
  */
 final class LevelData {
-    enum Game { S1, S2, S3K, SCD, KC, S2NA }
+    enum Game { S1, S2, S3K, SCD, KC, S2NA, SPIN }
 
     static final class Obj {
         int x, y, id, sub;
@@ -53,15 +53,29 @@ final class LevelData {
 
     static boolean objId7(Game g) { return g == Game.S1 || g == Game.SCD || g == Game.S2NA; }
 
-    int chunkSide() { return s1() ? 16 : 8; }          // en bloques de 16 px
+    /** Sonic Spinball: un «pincel» de 4×4 baldosas (32×32 px) es un chunk de 2×2 bloques; el layout tiene 1 celda por pincel con flips propios. */
+    boolean spin() { return game == Game.SPIN; }
+    int chunkSide() { return s1() ? 16 : spin() ? 2 : 8; }          // en bloques de 16 px
     int chunkPx() { return chunkSide() * 16; }
     int chunkWords() { int s = chunkSide(); return s * s; }
     int numBlocks() { return blocks.length / 4; }
     int numChunks() { return chunks.length / chunkWords(); }
 
     /** Máscaras de flip de la palabra de bloque dentro de un chunk (S1 usa otros bits que S2/S3K). */
-    int chunkFlipXMask() { return s1() ? 0x800 : 0x400; }
-    int chunkFlipYMask() { return s1() ? 0x1000 : 0x800; }
+    int chunkFlipXMask() { return s1() ? 0x800 : spin() ? 0x1000 : 0x400; }
+    int chunkFlipYMask() { return s1() ? 0x1000 : spin() ? 0x2000 : 0x800; }
+    /** Bits del número de bloque en la palabra de un chunk (Spinball tiene más bloques distintos y no usa solidez ahí). */
+    int blockMask() { return spin() ? 0xFFF : 0x3FF; }
+
+    // ---------- celdas del layout ----------
+    static final int SPIN_FLIPH = 0x800, SPIN_FLIPV = 0x1000, SPIN_IDX = 0x3FF;
+    /** Chunks distintos que puede nombrar el layout (el 0 de S1 es «vacío» y no cuenta como chunk). */
+    int maxChunks() { return s1() ? 0x7F : spin() ? 0x400 : 0x100; }
+    /** Índice de chunk de una celda del layout (-1 = vacío en S1). */
+    int cellChunk(int v) { return s1() ? (v & 0x7F) - 1 : spin() ? v & SPIN_IDX : v & 0xFF; }
+    /** Bits extra de la celda: loop (S1) o flips (Spinball). */
+    int cellFlags(int v) { return s1() ? v & 0x80 : spin() ? v & (SPIN_FLIPH | SPIN_FLIPV) : 0; }
+    int cellOf(int chunk, int flags) { return (s1() ? chunk + 1 : chunk) | cellFlags(flags); }
 
     // ---------- palabras de 16 bits (big-endian) ----------
     static int[] words(byte[] b) {
@@ -78,6 +92,74 @@ final class LevelData {
 
     void setBlocks(byte[] raw) { blocks = words(raw); blocks = java.util.Arrays.copyOf(blocks, blocks.length / 4 * 4); }
     void setChunks(byte[] raw) { int[] w = words(raw); chunks = java.util.Arrays.copyOf(w, w.length / chunkWords() * chunkWords()); }
+
+    // ---------- Sonic Spinball ----------
+    private static int spinFlipTile(int w, boolean x, boolean y) { return w ^ (x ? 0x800 : 0) ^ (y ? 0x1000 : 0); }
+
+    /**
+     * Pinceles de Spinball: 32 bytes cada uno = 16 palabras de baldosa (4×4, por filas). Los bloques de 2×2 baldosas se unifican
+     * (sin flips: son los de las baldosas tal cual) y cada pincel pasa a ser un chunk de 2×2 bloques.
+     */
+    void setBrushes(byte[] raw) throws Exception {
+        int n = raw.length / 32;
+        int[] t = words(java.util.Arrays.copyOf(raw, n * 32));
+        java.util.ArrayList<int[]> pool = new java.util.ArrayList<int[]>();
+        java.util.HashMap<String, Integer> idx = new java.util.HashMap<String, Integer>();
+        int[] ch = new int[n * 4];
+        for (int b = 0; b < n; b++)
+            for (int by = 0; by < 2; by++)
+                for (int bx = 0; bx < 2; bx++) {
+                    int o = b * 16 + by * 8 + bx * 2;
+                    int k = intern(pool, idx, new int[] {t[o], t[o + 1], t[o + 4], t[o + 5]});
+                    if (k > 0xFFF) throw new Exception("hay más de 4096 bloques de 16×16 distintos en los pinceles");
+                    ch[b * 4 + by * 2 + bx] = k;
+                }
+        blocks = new int[pool.size() * 4];
+        for (int i = 0; i < pool.size(); i++) System.arraycopy(pool.get(i), 0, blocks, i * 4, 4);
+        chunks = ch;
+    }
+
+    /** Inverso de setBrushes: aplica los flips de cada bloque del chunk a sus baldosas. */
+    byte[] encodeBrushes() {
+        int n = numChunks();
+        int[] t = new int[n * 16];
+        for (int b = 0; b < n; b++)
+            for (int by = 0; by < 2; by++)
+                for (int bx = 0; bx < 2; bx++) {
+                    int w = chunks[b * 4 + by * 2 + bx], blk = w & blockMask();
+                    boolean fx = (w & chunkFlipXMask()) != 0, fy = (w & chunkFlipYMask()) != 0;
+                    int[] q = new int[4];
+                    for (int i = 0; i < 4; i++) {
+                        int sx = (i & 1) ^ (fx ? 1 : 0), sy = (i >> 1) ^ (fy ? 1 : 0);
+                        q[i] = blk < numBlocks() ? spinFlipTile(blocks[blk * 4 + sy * 2 + sx], fx, fy) : 0;
+                    }
+                    int o = b * 16 + by * 8 + bx * 2;
+                    t[o] = q[0]; t[o + 1] = q[1]; t[o + 4] = q[2]; t[o + 5] = q[3];
+                }
+        return bytes(t);
+    }
+
+    /** Layout de Spinball: palabras (índice de pincel 10 bits, flip H 0x800, flip V 0x1000), sin cabecera; el ancho viene aparte. */
+    static void parseLayoutSpin(byte[] f, int w, int[] wh, int[][] data) {
+        int n = f.length / 2, h = Math.max(1, (n + w - 1) / w);
+        wh[0] = w; wh[1] = h;
+        int[] c = new int[w * h];
+        for (int i = 0; i < n; i++) c[i] = (((f[i * 2] & 255) << 8) | (f[i * 2 + 1] & 255)) & (SPIN_IDX | SPIN_FLIPH | SPIN_FLIPV);
+        data[0] = c;
+    }
+
+    static byte[] encodeLayoutSpin(int w, int h, int[] d) {
+        byte[] o = new byte[w * h * 2];
+        for (int i = 0; i < w * h && i < d.length; i++) { o[i * 2] = (byte) (d[i] >> 8); o[i * 2 + 1] = (byte) d[i]; }
+        return o;
+    }
+
+    /** Ancho más probable de un layout de Spinball de n celdas: el mayor divisor «razonable» (≤256) con proporción apaisada. */
+    static int guessSpinWidth(int cells) {
+        int best = 1;
+        for (int w = 1; w <= 256; w++) if (cells % w == 0 && cells / w <= w * 4 && cells / w >= 1) best = w;
+        return best;
+    }
 
     // ---------- layout ----------
     /** S1: [ancho-1, alto-1] + filas. Solo un plano (el FG y el BG son archivos distintos). */
@@ -314,6 +396,7 @@ final class LevelData {
      * Chunks: S1/CD usan 256 px y S2/S3K/KC 128 px, así que se reparten en 4 (o se juntan de 4 en 4) y el layout cambia de tamaño.
      */
     LevelData convertTo(Game t, StringBuilder log) throws Exception {
+        if ((game == Game.SPIN) != (t == Game.SPIN)) throw new Exception("Sonic Spinball tiene otro tipo de nivel (pinceles de 4×4 baldosas): no se puede convertir de ni hacia otros juegos");
         LevelData o = new LevelData(t);
         o.blocks = blocks.clone();
         o.startX = startX; o.startY = startY; o.bounds = bounds;

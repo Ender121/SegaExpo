@@ -36,6 +36,7 @@ public class CollisionActivity extends Activity {
     byte[] angles = new byte[256];
     byte[] index = new byte[0x300];        // un byte por bloque 16×16
     byte[] outBytes;
+    boolean showArt = true;                // dibujo del bloque detrás de la baldosa
     boolean kc;                            // modo Chaotix: el índice es el «tipo» por bloque (0 nada, 1 sólido, 2+ pendientes de la tabla)
     int sel = 1, blockNo = 0;
     int mode = 0;                          // 0 suelo (desde abajo), 1 techo (desde arriba), 2 borrar columna
@@ -83,6 +84,7 @@ public class CollisionActivity extends Activity {
         LinearLayout m = new LinearLayout(this);
         m.addView(btn("Suelo ↑", new View.OnClickListener() { public void onClick(View v) { mode = 0; } }));
         m.addView(btn("Techo ↓", new View.OnClickListener() { public void onClick(View v) { mode = 1; } }));
+        m.addView(btn("Arte ◐", new View.OnClickListener() { public void onClick(View v) { showArt = !showArt; edit.invalidate(); } }));
         m.addView(btn("Borrar col.", new View.OnClickListener() { public void onClick(View v) { mode = 2; } }));
         m.addView(btn("Vaciar", new View.OnClickListener() { public void onClick(View v) { if (locked()) return; push(); Arrays.fill(heights, sel * 16, sel * 16 + 16, (byte) 0); refresh(); } }));
         m.addView(btn("Lleno", new View.OnClickListener() { public void onClick(View v) { if (locked()) return; push(); Arrays.fill(heights, sel * 16, sel * 16 + 16, (byte) 16); refresh(); } }));
@@ -367,10 +369,23 @@ public class CollisionActivity extends Activity {
         @Override protected void onDraw(Canvas cv) {
             cv.drawColor(0xFF181820);
             float cs = getWidth() / 16f;
+            boolean art = false;
+            LevelRenderer rn = CollisionData.art;
+            if (showArt && rn != null && rn.lv.numBlocks() > 0) {
+                int[] px = new int[256];
+                rn.drawBlock(blockNo, px, 16, 0, 0, false, false);
+                android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888);
+                bm.setPixels(px, 0, 16, 0, 0, 16, 16);
+                p.setFilterBitmap(false); p.setStyle(Paint.Style.FILL);
+                cv.drawBitmap(bm, null, new android.graphics.RectF(0, 0, getWidth(), getWidth()), p);
+                art = true;
+            }
             for (int y = 0; y < 16; y++)
                 for (int x = 0; x < 16; x++) {
+                    boolean so = solid(heights, sel, x, y);
+                    if (art && !so) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1); p.setColor(0x33FFFFFF); cv.drawRect(x * cs, y * cs, (x + 1) * cs, (y + 1) * cs, p); continue; }
                     p.setStyle(Paint.Style.FILL);
-                    p.setColor(solid(heights, sel, x, y) ? 0xFFE0E0E0 : 0xFF303040);
+                    p.setColor(so ? (art ? 0x99E04040 : 0xFFE0E0E0) : 0xFF303040);
                     cv.drawRect(x * cs + 1, y * cs + 1, (x + 1) * cs - 1, (y + 1) * cs - 1, p);
                 }
             // línea del ángulo

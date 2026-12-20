@@ -181,7 +181,7 @@ public class LevelActivity extends Activity {
         root.addView(tsv);
 
         view = new LevelView(this);
-        view.lv = lv; view.rn = rn;
+        view.lv = lv; view.rn = rn; CollisionData.art = rn;
         view.startMove = new LevelView.StartMove() { public void move(float x, float y) { setStart(x, y); } };
         view.ent = new LevelView.EntListener() {
             public void down(float x, float y) { entDown(x, y); }
@@ -234,7 +234,7 @@ public class LevelActivity extends Activity {
     void setGame(LevelData.Game g) {
         lv = new LevelData(g);
         rn = new LevelRenderer(lv);
-        view.lv = lv; view.rn = rn; view.bgPlane = false;
+        view.lv = lv; view.rn = rn; CollisionData.art = rn; view.bgPlane = false;
         view.romBytes = rom; loadSprites();
         planeBtn.setText("Plano: FG");
         for (int i = 0; i < 3; i++) segs.get(i).clear();

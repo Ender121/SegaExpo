@@ -9,6 +9,7 @@ final class CollisionData {
     static byte[] kcRot = new byte[0];         // Chaotix: tabla de alturas rotadas (HMapsR.bin)
     // Tablas de destino (Sonic): si están cargadas, Chaotix se convierte a ellas sin modificarlas
     static byte[] baseH = new byte[0], baseR = new byte[0], baseA = new byte[0];
+    static LevelRenderer art;                  // para mostrar el dibujo del bloque en el editor de colisión (lo fija el editor de niveles)
     static int sel = 1;                        // baldosa elegida
     static int block = 0;                      // bloque mostrado en la pantalla de colisión
 

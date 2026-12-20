@@ -77,6 +77,8 @@ final class ColConvert {
         return out;
     }
 
+    private static boolean isZero(byte[] a, int o) { for (int i = 0; i < 16; i++) if (a[o + i] != 0) return false; return true; }
+
     /** Error entre la baldosa a (de las tablas ha/ra/aa) y la b (hb/rb/ab): alturas con signo por columna, rotadas y ángulo. */
     private static int tileErr(byte[] ha, byte[] ra, byte[] aa, int a, byte[] hb, byte[] rb, byte[] ab, int b) {
         int e = 0;
@@ -121,15 +123,37 @@ final class ColConvert {
             }
             idx[b] = (byte) map[ty]; cnt[ty]++;
         }
+        // Las baldosas poco parecidas (error medio >= 2 de altura) se AGREGAN a los huecos libres de las tablas de destino
+        // (baldosas vacías que no sean la 0), empezando por las más usadas; las que no entren quedan con la más parecida.
+        boolean haveR = any(bR, 4096);
+        java.util.ArrayList<Integer> poor = new java.util.ArrayList<Integer>();
+        for (int ty = 2; ty < 256; ty++) if (cnt[ty] > 0 && ty < 0xF0 && err[ty] / 16 / 8 >= 2) poor.add(ty);
+        java.util.Collections.sort(poor, new java.util.Comparator<Integer>() { public int compare(Integer x, Integer y) { return cnt[y] - cnt[x]; } });
+        int added = 0; StringBuilder addLog = new StringBuilder();
+        if (haveR && !poor.isEmpty()) {
+            byte[] nH = Arrays.copyOf(bH, 4096), nR = Arrays.copyOf(bR, 4096), nA = Arrays.copyOf(bA, 256);
+            int slot = 1;
+            for (int ty : poor) {
+                while (slot < 256 && !(isZero(nH, slot * 16) && isZero(nR, slot * 16) && nA[slot] == 0)) slot++;
+                if (slot >= 256) break;
+                System.arraycopy(kcH, ty * 16, nH, slot * 16, 16);
+                System.arraycopy(kr, ty * 16, nR, slot * 16, 16);
+                nA[slot] = ka[ty];
+                for (int b = 0; b < numBlocks; b++) if ((b < types.length ? types[b] & 255 : 1) == ty) idx[b] = (byte) slot;
+                addLog.append(addLog.length() > 0 ? ", " : "").append(ty).append("→nueva ").append(slot);
+                map[ty] = slot; err[ty] = 0; added++; slot++;
+            }
+            if (added > 0) { out.put("Collision array 1.bin", nH); out.put("Collision array 2.bin", nR); out.put("Collision angles.bin", nA); }
+        }
         if (twoIndexes(t)) { out.put("Collision index 1.bin", idx); out.put("Collision index 2.bin", idx.clone()); }
         else out.put("Collision index.bin", idx);
-        log.append("Colisión de Chaotix: cada baldosa se reemplazó por la más parecida de las tablas de destino (que no se modifican).\n");
+        log.append("Colisión de Chaotix: cada baldosa se reemplazó por la más parecida de las tablas de destino.\n");
+        if (added > 0) log.append("   Se agregaron ").append(added).append(" baldosas nuevas a las tablas, en huecos libres (no se tocó ninguna existente): ").append(addLog).append(". Las tablas nuevas salen en \"Collision array 1/2.bin\" y \"Collision angles.bin\": usalas en el hack.\n");
+        else if (!poor.isEmpty() && !haveR) log.append("   Hay baldosas poco parecidas pero falta la tabla rotada de destino para poder agregarlas.\n");
         StringBuilder sb = new StringBuilder();
-        for (int ty = 0; ty < 256; ty++) if (cnt[ty] > 0 && ty > 1) {
-            int avg = err[ty] / 16 / 8;                              // error medio por columna, en unidades de altura (aprox.)
-            if (avg >= 2) { bad += cnt[ty]; sb.append(sb.length() > 0 ? ", " : "").append(ty).append("→").append(map[ty]).append(" (error ").append(avg).append(")"); }
-        }
-        if (sb.length() > 0) log.append("   Poco parecidas (").append(bad).append(" bloques): ").append(sb).append(". Revisalas en el juego.\n");
+        sb.setLength(0);
+        for (int ty = 2; ty < 256; ty++) if (cnt[ty] > 0 && err[ty] / 16 / 8 >= 2) { bad += cnt[ty]; sb.append(sb.length() > 0 ? ", " : "").append(ty).append("→").append(map[ty]).append(" (error ").append(err[ty] / 16 / 8).append(")"); }
+        if (sb.length() > 0) log.append("   Quedaron poco parecidas (").append(bad).append(" bloques): ").append(sb).append(". Revisalas en el juego.\n");
         if (flips > 0) log.append("   ").append(flips).append(" bloques usan índices ≥ $F0 (Chaotix los gira/espeja en juego): Sonic no lo hace, revisalos.\n");
         if (types.length > 1024) log.append("   El archivo trae 2 planos de colisión de 1024 bloques; se usó solo el primero.\n");
         return out;

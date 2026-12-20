@@ -36,6 +36,7 @@ public class CollisionActivity extends Activity {
     byte[] angles = new byte[256];
     byte[] index = new byte[0x300];        // un byte por bloque 16×16
     byte[] outBytes;
+    boolean tapAssign;                     // tocar una baldosa de la grilla la asigna al bloque actual
     boolean showArt = true;                // dibujo del bloque detrás de la baldosa
     boolean conv;                          // editando el resultado de la última conversión (CollisionData.conv*)
     boolean kc;                            // modo Chaotix: el índice es el «tipo» por bloque (0 nada, 1 sólido, 2+ pendientes de la tabla)
@@ -56,7 +57,7 @@ public class CollisionActivity extends Activity {
             kc = false; heights = CollisionData.convH.clone(); angles = CollisionData.convA.clone(); index = CollisionData.convI.clone();
             if (heights.length < 4096) heights = new byte[4096];
             if (angles.length < 256) angles = new byte[256];
-            sel = CollisionData.sel; blockNo = 0;
+            sel = CollisionData.sel; blockNo = getIntent().getIntExtra("blk", 0);
             setTitle("Resultado de la conversión");
         } else {
         heights = CollisionData.heights; angles = CollisionData.angles; index = kc ? CollisionData.kcTypes : CollisionData.index; sel = CollisionData.sel; blockNo = CollisionData.block;
@@ -94,6 +95,7 @@ public class CollisionActivity extends Activity {
         LinearLayout m = new LinearLayout(this);
         m.addView(btn("Suelo ↑", new View.OnClickListener() { public void onClick(View v) { mode = 0; } }));
         m.addView(btn("Techo ↓", new View.OnClickListener() { public void onClick(View v) { mode = 1; } }));
+        m.addView(btn("Tocar=asignar", new View.OnClickListener() { public void onClick(View v) { tapAssign = !tapAssign; toast(tapAssign ? "Tocar una baldosa la asigna al bloque " + blockNo : "Tocar solo elige la baldosa"); } }));
         m.addView(btn("Arte ◐", new View.OnClickListener() { public void onClick(View v) { showArt = !showArt; edit.invalidate(); } }));
         m.addView(btn("Borrar col.", new View.OnClickListener() { public void onClick(View v) { mode = 2; } }));
         m.addView(btn("Vaciar", new View.OnClickListener() { public void onClick(View v) { if (locked()) return; push(); Arrays.fill(heights, sel * 16, sel * 16 + 16, (byte) 0); refresh(); } }));
@@ -369,7 +371,14 @@ public class CollisionActivity extends Activity {
             if (e.getAction() == MotionEvent.ACTION_DOWN || e.getAction() == MotionEvent.ACTION_MOVE) {
                 float cs = getWidth() / 16f;
                 int x = (int) (e.getX() / cs), y = (int) (e.getY() / cs);
-                if (x >= 0 && x < 16 && y >= 0 && y < 16) { sel = y * 16 + x; refresh(); }
+                if (x >= 0 && x < 16 && y >= 0 && y < 16) {
+                    sel = y * 16 + x;
+                    if (tapAssign && e.getAction() == MotionEvent.ACTION_DOWN) {
+                        if (blockNo >= index.length) index = Arrays.copyOf(index, blockNo + 1);
+                        index[blockNo] = (byte) sel;
+                    }
+                    refresh();
+                }
             }
             return true;
         }

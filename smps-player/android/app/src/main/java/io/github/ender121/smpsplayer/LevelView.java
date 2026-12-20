@@ -12,7 +12,7 @@ import android.view.View;
 
 /** Muestra y edita el layout (FG o BG) de un nivel: zoom con pellizco, arrastre y pintado de chunks. */
 final class LevelView extends View {
-    static final int PAN = 0, PAINT = 1, PICK = 2, ENT_SEL = 3, ENT_OBJ = 4, ENT_RING = 5, LOOP = 6, ERASE = 7, SELECT = 8, FILL = 9, PASTE = 10, START = 11, COLSET = 12, COLPICK = 13, COLEDIT = 14;
+    static final int PAN = 0, PAINT = 1, PICK = 2, ENT_SEL = 3, ENT_OBJ = 4, ENT_RING = 5, LOOP = 6, ERASE = 7, SELECT = 8, FILL = 9, PASTE = 10, START = 11, COLSET = 12, COLPICK = 13, COLEDIT = 14, COLCONV = 15;
     interface EntListener { void down(float lx, float ly); void drag(float lx, float ly); void up(); }
     EntListener ent;
     int selKind, selIdx = -1;          // 0 nada, 1 objeto, 2 anillo
@@ -238,9 +238,9 @@ final class LevelView extends View {
                     wasSel = sx0 >= 0 && c0[0] >= Math.min(sx0, sx1) && c0[0] <= Math.max(sx0, sx1) && c0[1] >= Math.min(sy0, sy1) && c0[1] <= Math.max(sy0, sy1);
                     preX = c0[0]; preY = c0[1];
                     ancX = c0[0]; ancY = c0[1]; sx0 = sx1 = ancX; sy0 = sy1 = ancY; invalidate();
-                } else if (tool == COLEDIT) {
+                } else if (tool == COLEDIT || tool == COLCONV) {
                     int w0 = blockWordAt(toLevelX(e.getX()), toLevelY(e.getY()));
-                    if (w0 >= 0) { colTap(e.getX(), e.getY(), false); if (colEdit != null) colEdit.open(w0 & 0x3FF); }
+                    if (w0 >= 0) { colTap(e.getX(), e.getY(), false); if (colEdit != null) colEdit.open((w0 & 0x3FF) | (tool == COLCONV ? 0x10000 : 0)); }
                 } else if (tool == COLSET || tool == COLPICK) colTap(e.getX(), e.getY(), tool == COLSET);
                 else if (tool == PAINT || tool == PICK || tool == LOOP || tool == ERASE || tool == FILL || tool == PASTE) hit(e.getX(), e.getY());
                 return true;

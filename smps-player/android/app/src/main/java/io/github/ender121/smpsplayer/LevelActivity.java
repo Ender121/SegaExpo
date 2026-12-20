@@ -170,11 +170,20 @@ public class LevelActivity extends Activity {
         tools4.addView(tb("Col. gotero", LevelView.COLPICK), wc());
         tools4.addView(tb("Col. pincel", LevelView.COLSET), wc());
         tools4.addView(tb("Col. editar", LevelView.COLEDIT), wc());
+        tools4.addView(tb("Col. destino", LevelView.COLCONV), wc());
         tsv.addView(tools4);
         root.addView(tsv);
 
         view = new LevelView(this);
         view.colEdit = new LevelView.BlockOpen() { public void open(int b) {
+            if ((b & 0x10000) != 0) {   // colisión del resultado de la conversión: qué baldosa de Sonic usa este bloque
+                b &= 0xFFFF;
+                if (CollisionData.convI.length == 0) { toast("Primero convertí un nivel de Chaotix a Sonic (Guardar como…)"); return; }
+                CollisionData.block = b;
+                if (b < CollisionData.convI.length) CollisionData.sel = CollisionData.convI[b] & 255;
+                startActivity(new Intent(LevelActivity.this, CollisionActivity.class).putExtra("conv", true).putExtra("blk", b));
+                return;
+            }
             CollisionData.block = b;
             boolean kc = lv.game == LevelData.Game.KC;
             int t = kc ? (b < CollisionData.kcTypes.length ? CollisionData.kcTypes[b] & 255 : -1) : CollisionData.tileOf(b);
@@ -1995,7 +2004,7 @@ public class LevelActivity extends Activity {
     }
 
     void updateStatus() {
-        String[] tn = {"mover", "pintar", "gotero", "entidad", "añadir objeto", "añadir anillo", "loop", "goma", "selección", "balde", "pegar", "inicio", "colisión (pincel)", "colisión (gotero)", "colisión (editar bloque)"};
+        String[] tn = {"mover", "pintar", "gotero", "entidad", "añadir objeto", "añadir anillo", "loop", "goma", "selección", "balde", "pegar", "inicio", "colisión (pincel)", "colisión (gotero)", "colisión (editar bloque)", "colisión (bloque → baldosa de destino)"};
         status.setText(lv.numBlocks() + " bloques · " + lv.numChunks() + " chunks · " + rn.numTiles() + " baldosas · chunk activo " + selValue + (rom != null ? " · ROM " + hits.size() + " bloques" : "") + " · " + lv.objs.size() + " obj · " + lv.rings.size() + " anillos · modo " + tn[view.tool]);
     }
 }

@@ -315,3 +315,10 @@ En el editor de baldosas, «Mapeos y animación de sprites» (acepta también lo
 
 ### Reordenar chunks
 En el editor de niveles, «Reordenar» (junto a Duplicar y Borrar chunk): subir o bajar una posición, mover a una posición, intercambiar con otro chunk u ordenar por uso. El layout se renumera solo para que el nivel se vea igual; el historial de deshacer del layout se vacía.
+
+### Editor de colisión (novedades)
+
+- **Col. editar** (herramienta del editor de niveles): tocás un bloque del mapa y se abre el editor de colisión en ese bloque; al volver, la capa roja se actualiza.
+- **Modo Chaotix**: si el juego del editor es Chaotix, el editor trabaja con el tipo por bloque (0 sin colisión, 1 sólido, 2+ pendientes de HMaps). Las baldosas 0 y 1 son fijas; se guarda como `Collision.bin`, `HMaps.bin`, `HMapsR.bin`, `Angles.bin`.
+- **Arte del bloque** (botón «Arte ◐»): el dibujo de 16×16 del bloque se ve detrás de las alturas.
+- **Retocar el resultado de la conversión** (Colisión ▸): después de convertir Chaotix → Sonic se pueden abrir las tablas e índice resultantes (con las baldosas agregadas) para corregirlas y guardarlas.

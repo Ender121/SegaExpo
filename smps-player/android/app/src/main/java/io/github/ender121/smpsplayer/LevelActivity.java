@@ -178,7 +178,7 @@ public class LevelActivity extends Activity {
         view.colEdit = new LevelView.BlockOpen() { public void open(int b) {
             if ((b & 0x10000) != 0) {   // colisión del resultado de la conversión: qué baldosa de Sonic usa este bloque
                 b &= 0xFFFF;
-                if (CollisionData.convI.length == 0) { toast("Primero convertí un nivel de Chaotix a Sonic (Guardar como…)"); return; }
+                if (!ensureConv()) return;
                 CollisionData.block = b;
                 if (b < CollisionData.convI.length) CollisionData.sel = CollisionData.convI[b] & 255;
                 startActivity(new Intent(LevelActivity.this, CollisionActivity.class).putExtra("conv", true).putExtra("blk", b));
@@ -839,7 +839,7 @@ public class LevelActivity extends Activity {
                 if (w == 9) { pickFile(REQ_BASEA); return; }
                 if (w == 11) { askAllowedTiles(); return; }
                 if (w == 10) {
-                    if (CollisionData.convI.length == 0) { toast("Primero convertí un nivel de Chaotix a Sonic (Guardar como…)"); return; }
+                    if (!ensureConv()) return;
                     startActivity(new Intent(LevelActivity.this, CollisionActivity.class).putExtra("conv", true));
                     return;
                 }
@@ -849,6 +849,36 @@ public class LevelActivity extends Activity {
                 startActivity(i);
             }
         }).show();
+    }
+
+    /** Prepara la colisión de destino (Sonic) sin pasar por «Guardar como»: si todavía no hay resultado, lo calcula con lo que esté cargado. */
+    boolean ensureConv() {
+        if (CollisionData.convI.length > 0) return true;
+        int nb = Math.max(1, lv.numBlocks());
+        try {
+            StringBuilder log = new StringBuilder();
+            java.util.LinkedHashMap<String, byte[]> cf = null;
+            if (lv.game == LevelData.Game.KC && CollisionData.kcTypes.length > 0) {
+                if (CollisionData.baseH.length >= 4096 && CollisionData.baseA.length >= 256 && CollisionData.heights.length >= 4096)
+                    cf = ColConvert.fromKcToBase(CollisionData.kcTypes, nb, LevelData.Game.S1, log, CollisionData.heights, CollisionData.kcRot, CollisionData.angles, CollisionData.baseH, CollisionData.baseR, CollisionData.baseA);
+                else cf = ColConvert.fromKc(CollisionData.kcTypes, nb, LevelData.Game.S1, log, CollisionData.heights, CollisionData.kcRot, CollisionData.angles);
+            }
+            byte[] h = null, a = null, ix = null;
+            if (cf != null) {
+                h = cf.get("Collision array 1.bin"); a = cf.get("Collision angles.bin");
+                ix = cf.get("Collision index.bin"); if (ix == null) ix = cf.get("Collision index 1.bin");
+                if (h == null && CollisionData.baseH.length >= 4096) h = CollisionData.baseH;
+                if (a == null && CollisionData.baseA.length >= 256) a = CollisionData.baseA;
+            } else if (lv.game != LevelData.Game.KC && CollisionData.hasIndex()) {
+                h = CollisionData.heights; a = CollisionData.angles; ix = CollisionData.index;
+            }
+            if (h == null) h = CollisionData.baseH.length >= 4096 ? CollisionData.baseH : CollisionData.heights.length >= 4096 && lv.game != LevelData.Game.KC ? CollisionData.heights : new byte[4096];
+            if (a == null) a = CollisionData.baseA.length >= 256 ? CollisionData.baseA : new byte[256];
+            if (ix == null) ix = new byte[nb];
+            CollisionData.convH = java.util.Arrays.copyOf(h, 4096); CollisionData.convA = java.util.Arrays.copyOf(a, 256); CollisionData.convI = ix.clone();
+            if (cf == null) toast("Sin colisión de origen cargada: se parte de un índice vacío (podés cargar los archivos de Sonic en Colisión ▸)");
+            return true;
+        } catch (Exception e) { toast("Error: " + e.getMessage()); return false; }
     }
 
     void askAllowedTiles() {

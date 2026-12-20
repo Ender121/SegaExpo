@@ -169,6 +169,12 @@ public class LevelActivity extends Activity {
             view.invalidate(); } }), wc());
         tools4.addView(tb("Col. gotero", LevelView.COLPICK), wc());
         tools4.addView(tb("Col. pincel", LevelView.COLSET), wc());
+        tools4.addView(tb("Col. editar", LevelView.COLEDIT), wc());
+        view.colEdit = new LevelView.BlockOpen() { public void open(int b) {
+            CollisionData.block = b;
+            int t = CollisionData.tileOf(b); if (t >= 0) CollisionData.sel = t;
+            startActivity(new Intent(LevelActivity.this, CollisionActivity.class));
+        } };
         tsv.addView(tools4);
         root.addView(tsv);
 
@@ -1955,7 +1961,7 @@ public class LevelActivity extends Activity {
     }
 
     void updateStatus() {
-        String[] tn = {"mover", "pintar", "gotero", "entidad", "añadir objeto", "añadir anillo", "loop", "goma", "selección", "balde", "pegar", "inicio", "colisión (pincel)", "colisión (gotero)"};
+        String[] tn = {"mover", "pintar", "gotero", "entidad", "añadir objeto", "añadir anillo", "loop", "goma", "selección", "balde", "pegar", "inicio", "colisión (pincel)", "colisión (gotero)", "colisión (editar bloque)"};
         status.setText(lv.numBlocks() + " bloques · " + lv.numChunks() + " chunks · " + rn.numTiles() + " baldosas · chunk activo " + selValue + (rom != null ? " · ROM " + hits.size() + " bloques" : "") + " · " + lv.objs.size() + " obj · " + lv.rings.size() + " anillos · modo " + tn[view.tool]);
     }
 }

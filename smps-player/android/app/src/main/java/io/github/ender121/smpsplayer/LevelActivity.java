@@ -819,7 +819,7 @@ public class LevelActivity extends Activity {
     }
 
     void collisionMenu() {
-        final String[] it = {"Abrir alturas (array 1)…", "Abrir ángulos…", "Abrir índice bloque → colisión…", "Leer de la ROM…", "Editor de baldosas / guardar archivos", "Abrir colisión de Chaotix (índice por bloque)…", "Abrir alturas rotadas de Chaotix (HMapsR)…", "Destino Sonic: alturas (array 1)…", "Destino Sonic: rotadas (array 2)…", "Destino Sonic: ángulos…", "Retocar el resultado de la última conversión…"};
+        final String[] it = {"Abrir alturas (array 1)…", "Abrir ángulos…", "Abrir índice bloque → colisión…", "Leer de la ROM…", "Editor de baldosas / guardar archivos", "Abrir colisión de Chaotix (índice por bloque)…", "Abrir alturas rotadas de Chaotix (HMapsR)…", "Destino Sonic: alturas (array 1)…", "Destino Sonic: rotadas (array 2)…", "Destino Sonic: ángulos…", "Retocar el resultado de la última conversión…", "Baldosas que busca la conversión…"};
         new AlertDialog.Builder(this).setTitle("Colisión").setItems(it, new android.content.DialogInterface.OnClickListener() {
             public void onClick(android.content.DialogInterface d, int w) {
                 if (w == 3) { collisionFromRom(); return; }
@@ -828,6 +828,7 @@ public class LevelActivity extends Activity {
                 if (w == 7) { pickFile(REQ_BASEH); return; }
                 if (w == 8) { pickFile(REQ_BASER); return; }
                 if (w == 9) { pickFile(REQ_BASEA); return; }
+                if (w == 11) { askAllowedTiles(); return; }
                 if (w == 10) {
                     if (CollisionData.convI.length == 0) { toast("Primero convertí un nivel de Chaotix a Sonic (Guardar como…)"); return; }
                     startActivity(new Intent(LevelActivity.this, CollisionActivity.class).putExtra("conv", true));
@@ -839,6 +840,23 @@ public class LevelActivity extends Activity {
                 startActivity(i);
             }
         }).show();
+    }
+
+    void askAllowedTiles() {
+        final android.content.SharedPreferences sp = getSharedPreferences("lvl", MODE_PRIVATE);
+        ColConvert.setAllowed(sp.getString("allowedTiles", ColConvert.allowedText()));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL); box.setPadding(24, 8, 24, 0);
+        TextView t = new TextView(this);
+        t.setText("Baldosas de la tabla de Sonic que puede usar la conversión al buscar la más parecida (ej. 1-246, 251-255). Vacío = todas. La 0 siempre es «sin colisión».");
+        box.addView(t);
+        final EditText et = new EditText(this); et.setSingleLine(true); et.setText(ColConvert.allowedText()); box.addView(et);
+        new AlertDialog.Builder(this).setTitle("Baldosas que busca").setView(box)
+            .setPositiveButton("Guardar", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
+                try { ColConvert.setAllowed(et.getText().toString()); sp.edit().putString("allowedTiles", ColConvert.allowedText()).apply();
+                    toast(ColConvert.allowed == null ? "Se usarán todas las baldosas" : "Baldosas: " + ColConvert.allowedText()); }
+                catch (Exception e) { toast("Formato no válido"); }
+            } }).setNegativeButton("Cancelar", null).show();
     }
 
     void collisionFromRom() {
@@ -1508,6 +1526,7 @@ public class LevelActivity extends Activity {
             } catch (Exception e) { rep.append("Error en ").append(SLOT[s]).append(": ").append(e.getMessage()).append('\n'); }
         }
         // colisión
+        try { ColConvert.setAllowed(getSharedPreferences("lvl", MODE_PRIVATE).getString("allowedTiles", "")); } catch (Exception e) { ColConvert.allowed = null; }
         if (t != lv.game) {
             java.util.LinkedHashMap<String, byte[]> cf = null;
             if (lv.game == LevelData.Game.KC && CollisionData.kcTypes.length > 0 && CollisionData.baseH.length >= 4096 && CollisionData.baseA.length >= 256 && CollisionData.heights.length >= 4096) cf = ColConvert.fromKcToBase(CollisionData.kcTypes, c.numBlocks(), t, log, CollisionData.heights, CollisionData.kcRot, CollisionData.angles, CollisionData.baseH, CollisionData.baseR, CollisionData.baseA);

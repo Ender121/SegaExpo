@@ -77,6 +77,34 @@ final class ColConvert {
         return out;
     }
 
+    /** Baldosas de destino que puede usar la búsqueda (null = todas). Se edita con un texto tipo «1-246, 251-255». */
+    static boolean[] allowed;
+    static boolean isAllowed(int j) { return allowed == null || allowed[j]; }
+    /** Interpreta «2-246, 251» → true si hay al menos una baldosa; texto vacío = todas. */
+    static void setAllowed(String txt) {
+        txt = txt == null ? "" : txt.trim();
+        if (txt.isEmpty()) { allowed = null; return; }
+        boolean[] a = new boolean[256]; boolean any = false;
+        for (String part : txt.split("[,; ]+")) {
+            if (part.isEmpty()) continue;
+            String[] r = part.split("-");
+            int lo = Integer.parseInt(r[0].trim()), hi = r.length > 1 ? Integer.parseInt(r[1].trim()) : lo;
+            for (int i = Math.max(1, Math.min(lo, hi)); i <= Math.min(255, Math.max(lo, hi)); i++) { a[i] = true; any = true; }
+        }
+        allowed = any ? a : null;
+    }
+    static String allowedText() {
+        if (allowed == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 1; i < 256; ) {
+            if (!allowed[i]) { i++; continue; }
+            int j = i; while (j + 1 < 256 && allowed[j + 1]) j++;
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(i == j ? String.valueOf(i) : i + "-" + j); i = j + 1;
+        }
+        return sb.toString();
+    }
+
     private static boolean isZero(byte[] a, int o) { for (int i = 0; i < 16; i++) if (a[o + i] != 0) return false; return true; }
 
     /** Error entre la baldosa a (de las tablas ha/ra/aa) y la b (hb/rb/ab): alturas con signo por columna, rotadas y ángulo. */
@@ -115,6 +143,7 @@ final class ColConvert {
                     int best = 0, be = Integer.MAX_VALUE;
                     for (int j = 0; j < 256; j++) {
                         if (j == 0) continue;                        // la 0 es la vacía: solo para lo que no tiene colisión
+                        if (!isAllowed(j)) continue;                 // baldosas que el usuario dejó fuera de la búsqueda
                         int e = tileErr(kcH, kr, ka, ty == 1 ? 0 : ty, bH, br, bA, j);   // el índice 1 de Chaotix es el bloque lleno (entrada 0 de su tabla)
                         if (e < be) { be = e; best = j; }
                     }

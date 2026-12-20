@@ -170,6 +170,10 @@ public class LevelActivity extends Activity {
         tools4.addView(tb("Col. gotero", LevelView.COLPICK), wc());
         tools4.addView(tb("Col. pincel", LevelView.COLSET), wc());
         tools4.addView(tb("Col. editar", LevelView.COLEDIT), wc());
+        tsv.addView(tools4);
+        root.addView(tsv);
+
+        view = new LevelView(this);
         view.colEdit = new LevelView.BlockOpen() { public void open(int b) {
             CollisionData.block = b;
             boolean kc = lv.game == LevelData.Game.KC;
@@ -177,10 +181,6 @@ public class LevelActivity extends Activity {
             if (t >= 0) CollisionData.sel = t;
             startActivity(new Intent(LevelActivity.this, CollisionActivity.class).putExtra("kc", kc));
         } };
-        tsv.addView(tools4);
-        root.addView(tsv);
-
-        view = new LevelView(this);
         view.lv = lv; view.rn = rn; CollisionData.art = rn;
         view.startMove = new LevelView.StartMove() { public void move(float x, float y) { setStart(x, y); } };
         view.ent = new LevelView.EntListener() {

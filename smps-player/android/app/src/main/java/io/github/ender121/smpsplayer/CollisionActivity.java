@@ -37,6 +37,7 @@ public class CollisionActivity extends Activity {
     byte[] index = new byte[0x300];        // un byte por bloque 16×16
     byte[] outBytes;
     boolean showArt = true;                // dibujo del bloque detrás de la baldosa
+    boolean conv;                          // editando el resultado de la última conversión (CollisionData.conv*)
     boolean kc;                            // modo Chaotix: el índice es el «tipo» por bloque (0 nada, 1 sólido, 2+ pendientes de la tabla)
     int sel = 1, blockNo = 0;
     int mode = 0;                          // 0 suelo (desde abajo), 1 techo (desde arriba), 2 borrar columna
@@ -50,10 +51,19 @@ public class CollisionActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         kc = getIntent().getBooleanExtra("kc", false);
+        conv = getIntent().getBooleanExtra("conv", false);
+        if (conv) {
+            kc = false; heights = CollisionData.convH.clone(); angles = CollisionData.convA.clone(); index = CollisionData.convI.clone();
+            if (heights.length < 4096) heights = new byte[4096];
+            if (angles.length < 256) angles = new byte[256];
+            sel = CollisionData.sel; blockNo = 0;
+            setTitle("Resultado de la conversión");
+        } else {
         heights = CollisionData.heights; angles = CollisionData.angles; index = kc ? CollisionData.kcTypes : CollisionData.index; sel = CollisionData.sel; blockNo = CollisionData.block;
         if (kc) {   // las tablas de Chaotix traen la entrada 0 = lleno y 1 = vacío; acá se ven como el índice: 0 = sin colisión, 1 = sólido
             heights = swapH(heights); angles = swapA(angles);
             setTitle("Colisión de Chaotix");
+        }
         }
         if (index.length == 0) index = new byte[kc ? 0x800 : 0x300];
         LinearLayout root = new LinearLayout(this);
@@ -170,8 +180,11 @@ public class CollisionActivity extends Activity {
     }
 
     void refresh() {
+        if (conv) { CollisionData.convH = heights; CollisionData.convA = angles; CollisionData.convI = index; }
+        else {
         CollisionData.heights = kc ? swapH(heights) : heights; CollisionData.angles = kc ? swapA(angles) : angles;
         if (kc) CollisionData.kcTypes = index; else CollisionData.index = index; CollisionData.sel = sel; CollisionData.block = blockNo;
+        }
         info.setText((kc && sel == 0 ? "[sin colisión] " : kc && sel == 1 ? "[bloque sólido] " : "") + "Baldosa " + sel + " ($" + Integer.toHexString(sel).toUpperCase() + ")  ·  ángulo $" + Integer.toHexString(angles[sel] & 255).toUpperCase()
             + "  ·  alturas: " + heightsText(sel));
         eAngle.setText(Integer.toHexString(angles[sel] & 255).toUpperCase());

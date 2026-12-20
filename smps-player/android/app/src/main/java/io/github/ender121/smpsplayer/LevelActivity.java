@@ -819,7 +819,7 @@ public class LevelActivity extends Activity {
     }
 
     void collisionMenu() {
-        final String[] it = {"Abrir alturas (array 1)…", "Abrir ángulos…", "Abrir índice bloque → colisión…", "Leer de la ROM…", "Editor de baldosas / guardar archivos", "Abrir colisión de Chaotix (índice por bloque)…", "Abrir alturas rotadas de Chaotix (HMapsR)…", "Destino Sonic: alturas (array 1)…", "Destino Sonic: rotadas (array 2)…", "Destino Sonic: ángulos…"};
+        final String[] it = {"Abrir alturas (array 1)…", "Abrir ángulos…", "Abrir índice bloque → colisión…", "Leer de la ROM…", "Editor de baldosas / guardar archivos", "Abrir colisión de Chaotix (índice por bloque)…", "Abrir alturas rotadas de Chaotix (HMapsR)…", "Destino Sonic: alturas (array 1)…", "Destino Sonic: rotadas (array 2)…", "Destino Sonic: ángulos…", "Retocar el resultado de la última conversión…"};
         new AlertDialog.Builder(this).setTitle("Colisión").setItems(it, new android.content.DialogInterface.OnClickListener() {
             public void onClick(android.content.DialogInterface d, int w) {
                 if (w == 3) { collisionFromRom(); return; }
@@ -828,6 +828,11 @@ public class LevelActivity extends Activity {
                 if (w == 7) { pickFile(REQ_BASEH); return; }
                 if (w == 8) { pickFile(REQ_BASER); return; }
                 if (w == 9) { pickFile(REQ_BASEA); return; }
+                if (w == 10) {
+                    if (CollisionData.convI.length == 0) { toast("Primero convertí un nivel de Chaotix a Sonic (Guardar como…)"); return; }
+                    startActivity(new Intent(LevelActivity.this, CollisionActivity.class).putExtra("conv", true));
+                    return;
+                }
                 Intent i = new Intent(LevelActivity.this, CollisionActivity.class);
                 if (w < 3) i.putExtra("open", w + 1);
                 i.putExtra("kc", lv.game == LevelData.Game.KC);
@@ -1513,6 +1518,13 @@ public class LevelActivity extends Activity {
             } else if (lv.game != LevelData.Game.KC && t != LevelData.Game.KC && CollisionData.hasIndex())
                 cf = ColConvert.copy(CollisionData.heights, CollisionData.angles, CollisionData.index, c.numBlocks(), t, log);
             else if (lv.game == LevelData.Game.KC || t == LevelData.Game.KC || CollisionData.hasIndex()) log.append("Colisión: no hay colisión cargada para convertir (Colisión ▸ → abrir los archivos del juego de origen).\n");
+            if (cf != null && lv.game == LevelData.Game.KC && t != LevelData.Game.KC) {   // guarda el resultado para retocarlo en el editor de colisión
+                byte[] ch = cf.get("Collision array 1.bin"), ca = cf.get("Collision angles.bin");
+                byte[] ci = cf.get("Collision index.bin"); if (ci == null) ci = cf.get("Collision index 1.bin");
+                if (ch == null && CollisionData.baseH.length >= 4096) ch = CollisionData.baseH;
+                if (ca == null && CollisionData.baseA.length >= 256) ca = CollisionData.baseA;
+                if (ch != null && ca != null && ci != null) { CollisionData.convH = java.util.Arrays.copyOf(ch, 4096); CollisionData.convA = java.util.Arrays.copyOf(ca, 256); CollisionData.convI = ci.clone(); }
+            }
             if (cf != null) for (java.util.Map.Entry<String, byte[]> e : cf.entrySet()) {
                 writeInTree(parent, e.getKey(), e.getValue());
                 rep.append(e.getKey()).append("  [Colisión]  ").append(e.getValue().length).append(" bytes\n");

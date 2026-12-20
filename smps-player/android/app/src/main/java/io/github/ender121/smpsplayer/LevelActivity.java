@@ -172,8 +172,10 @@ public class LevelActivity extends Activity {
         tools4.addView(tb("Col. editar", LevelView.COLEDIT), wc());
         view.colEdit = new LevelView.BlockOpen() { public void open(int b) {
             CollisionData.block = b;
-            int t = CollisionData.tileOf(b); if (t >= 0) CollisionData.sel = t;
-            startActivity(new Intent(LevelActivity.this, CollisionActivity.class));
+            boolean kc = lv.game == LevelData.Game.KC;
+            int t = kc ? (b < CollisionData.kcTypes.length ? CollisionData.kcTypes[b] & 255 : -1) : CollisionData.tileOf(b);
+            if (t >= 0) CollisionData.sel = t;
+            startActivity(new Intent(LevelActivity.this, CollisionActivity.class).putExtra("kc", kc));
         } };
         tsv.addView(tools4);
         root.addView(tsv);
@@ -828,6 +830,7 @@ public class LevelActivity extends Activity {
                 if (w == 9) { pickFile(REQ_BASEA); return; }
                 Intent i = new Intent(LevelActivity.this, CollisionActivity.class);
                 if (w < 3) i.putExtra("open", w + 1);
+                i.putExtra("kc", lv.game == LevelData.Game.KC);
                 startActivity(i);
             }
         }).show();

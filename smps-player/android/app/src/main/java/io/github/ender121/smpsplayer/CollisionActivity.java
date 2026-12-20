@@ -36,6 +36,7 @@ public class CollisionActivity extends Activity {
     byte[] angles = new byte[256];
     byte[] index = new byte[0x300];        // un byte por bloque 16×16
     byte[] outBytes;
+    boolean kc;                            // modo Chaotix: el índice es el «tipo» por bloque (0 nada, 1 sólido, 2+ pendientes de la tabla)
     int sel = 1, blockNo = 0;
     int mode = 0;                          // 0 suelo (desde abajo), 1 techo (desde arriba), 2 borrar columna
     byte[] clipH; int clipA;
@@ -47,8 +48,13 @@ public class CollisionActivity extends Activity {
     // ---------------------------------------------------------------- UI
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        heights = CollisionData.heights; angles = CollisionData.angles; index = CollisionData.index; sel = CollisionData.sel; blockNo = CollisionData.block;
-        if (index.length == 0) index = new byte[0x300];
+        kc = getIntent().getBooleanExtra("kc", false);
+        heights = CollisionData.heights; angles = CollisionData.angles; index = kc ? CollisionData.kcTypes : CollisionData.index; sel = CollisionData.sel; blockNo = CollisionData.block;
+        if (kc) {   // las tablas de Chaotix traen la entrada 0 = lleno y 1 = vacío; acá se ven como el índice: 0 = sin colisión, 1 = sólido
+            heights = swapH(heights); angles = swapA(angles);
+            setTitle("Colisión de Chaotix");
+        }
+        if (index.length == 0) index = new byte[kc ? 0x800 : 0x300];
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
 
@@ -57,10 +63,10 @@ public class CollisionActivity extends Activity {
         l1.addView(btn("Abrir alturas", new View.OnClickListener() { public void onClick(View v) { pick(REQ_H); } }));
         l1.addView(btn("Abrir ángulos", new View.OnClickListener() { public void onClick(View v) { pick(REQ_A); } }));
         l1.addView(btn("Abrir índice", new View.OnClickListener() { public void onClick(View v) { pick(REQ_I); } }));
-        l1.addView(btn("Guardar alturas", new View.OnClickListener() { public void onClick(View v) { save(REQ_SH, "collision_array_1.bin"); } }));
-        l1.addView(btn("Guardar rotado", new View.OnClickListener() { public void onClick(View v) { save(REQ_SR, "collision_array_2.bin"); } }));
-        l1.addView(btn("Guardar ángulos", new View.OnClickListener() { public void onClick(View v) { save(REQ_SA, "angles.bin"); } }));
-        l1.addView(btn("Guardar índice", new View.OnClickListener() { public void onClick(View v) { save(REQ_SI, "collision_index.bin"); } }));
+        l1.addView(btn("Guardar alturas", new View.OnClickListener() { public void onClick(View v) { save(REQ_SH, kc ? "HMaps.bin" : "collision_array_1.bin"); } }));
+        l1.addView(btn("Guardar rotado", new View.OnClickListener() { public void onClick(View v) { save(REQ_SR, kc ? "HMapsR.bin" : "collision_array_2.bin"); } }));
+        l1.addView(btn("Guardar ángulos", new View.OnClickListener() { public void onClick(View v) { save(REQ_SA, kc ? "Angles.bin" : "angles.bin"); } }));
+        l1.addView(btn("Guardar índice", new View.OnClickListener() { public void onClick(View v) { save(REQ_SI, kc ? "Collision.bin" : "collision_index.bin"); } }));
         r1.addView(l1);
         root.addView(r1);
 
@@ -78,14 +84,14 @@ public class CollisionActivity extends Activity {
         m.addView(btn("Suelo ↑", new View.OnClickListener() { public void onClick(View v) { mode = 0; } }));
         m.addView(btn("Techo ↓", new View.OnClickListener() { public void onClick(View v) { mode = 1; } }));
         m.addView(btn("Borrar col.", new View.OnClickListener() { public void onClick(View v) { mode = 2; } }));
-        m.addView(btn("Vaciar", new View.OnClickListener() { public void onClick(View v) { push(); Arrays.fill(heights, sel * 16, sel * 16 + 16, (byte) 0); refresh(); } }));
-        m.addView(btn("Lleno", new View.OnClickListener() { public void onClick(View v) { push(); Arrays.fill(heights, sel * 16, sel * 16 + 16, (byte) 16); refresh(); } }));
+        m.addView(btn("Vaciar", new View.OnClickListener() { public void onClick(View v) { if (locked()) return; push(); Arrays.fill(heights, sel * 16, sel * 16 + 16, (byte) 0); refresh(); } }));
+        m.addView(btn("Lleno", new View.OnClickListener() { public void onClick(View v) { if (locked()) return; push(); Arrays.fill(heights, sel * 16, sel * 16 + 16, (byte) 16); refresh(); } }));
         body.addView(m);
         LinearLayout m2 = new LinearLayout(this);
         m2.addView(btn("Voltear ↔", new View.OnClickListener() { public void onClick(View v) { flip(true); } }));
         m2.addView(btn("Voltear ↕", new View.OnClickListener() { public void onClick(View v) { flip(false); } }));
         m2.addView(btn("Copiar", new View.OnClickListener() { public void onClick(View v) { clipH = Arrays.copyOfRange(heights, sel * 16, sel * 16 + 16); clipA = angles[sel] & 255; toast("Copiada la baldosa " + sel); } }));
-        m2.addView(btn("Pegar", new View.OnClickListener() { public void onClick(View v) { if (clipH == null) return; push(); System.arraycopy(clipH, 0, heights, sel * 16, 16); angles[sel] = (byte) clipA; refresh(); } }));
+        m2.addView(btn("Pegar", new View.OnClickListener() { public void onClick(View v) { if (clipH == null) return; if (locked()) return; push(); System.arraycopy(clipH, 0, heights, sel * 16, 16); angles[sel] = (byte) clipA; refresh(); } }));
         m2.addView(btn("↶", new View.OnClickListener() { public void onClick(View v) { undo(); } }));
         body.addView(m2);
 
@@ -94,8 +100,8 @@ public class CollisionActivity extends Activity {
         eAngle = new EditText(this); eAngle.setSingleLine(true); eAngle.setMinEms(3);
         a.addView(ta); a.addView(eAngle);
         a.addView(btn("Poner", new View.OnClickListener() { public void onClick(View v) {
-            try { push(); angles[sel] = (byte) Integer.parseInt(eAngle.getText().toString().trim().replace("$", ""), 16); refresh(); } catch (Exception e) { toast("Valor no válido"); } } }));
-        a.addView(btn("Ángulo auto", new View.OnClickListener() { public void onClick(View v) { push(); angles[sel] = (byte) autoAngle(sel); refresh(); } }));
+            try { if (locked()) return; push(); angles[sel] = (byte) Integer.parseInt(eAngle.getText().toString().trim().replace("$", ""), 16); refresh(); } catch (Exception e) { toast("Valor no válido"); } } }));
+        a.addView(btn("Ángulo auto", new View.OnClickListener() { public void onClick(View v) { if (locked()) return; push(); angles[sel] = (byte) autoAngle(sel); refresh(); } }));
         body.addView(a);
 
         LinearLayout ix = new LinearLayout(this);
@@ -145,9 +151,26 @@ public class CollisionActivity extends Activity {
 
     void toast(String m) { Toast.makeText(this, m, Toast.LENGTH_SHORT).show(); }
 
+    /** Entradas 0 y 1 intercambiadas (tablas de Chaotix ↔ vista por tipo). */
+    static byte[] swapH(byte[] h) {
+        byte[] o = Arrays.copyOf(h, 4096);
+        for (int i = 0; i < 16; i++) { o[i] = h[16 + i]; o[16 + i] = h[i]; }
+        return o;
+    }
+    static byte[] swapA(byte[] a) {
+        byte[] o = Arrays.copyOf(a, 256);
+        o[0] = a[1]; o[1] = a[0];
+        return o;
+    }
+    boolean locked() {
+        if (kc && sel < 2) { toast("En Chaotix las baldosas 0 (sin colisión) y 1 (sólida) son fijas"); return true; }
+        return false;
+    }
+
     void refresh() {
-        CollisionData.heights = heights; CollisionData.angles = angles; CollisionData.index = index; CollisionData.sel = sel; CollisionData.block = blockNo;
-        info.setText("Baldosa " + sel + " ($" + Integer.toHexString(sel).toUpperCase() + ")  ·  ángulo $" + Integer.toHexString(angles[sel] & 255).toUpperCase()
+        CollisionData.heights = kc ? swapH(heights) : heights; CollisionData.angles = kc ? swapA(angles) : angles;
+        if (kc) CollisionData.kcTypes = index; else CollisionData.index = index; CollisionData.sel = sel; CollisionData.block = blockNo;
+        info.setText((kc && sel == 0 ? "[sin colisión] " : kc && sel == 1 ? "[bloque sólido] " : "") + "Baldosa " + sel + " ($" + Integer.toHexString(sel).toUpperCase() + ")  ·  ángulo $" + Integer.toHexString(angles[sel] & 255).toUpperCase()
             + "  ·  alturas: " + heightsText(sel));
         eAngle.setText(Integer.toHexString(angles[sel] & 255).toUpperCase());
         eBlock.setText(String.valueOf(blockNo));
@@ -179,6 +202,7 @@ public class CollisionActivity extends Activity {
     }
 
     void flip(boolean horizontal) {
+        if (locked()) return;
         push();
         byte[] t = Arrays.copyOfRange(heights, sel * 16, sel * 16 + 16);
         if (horizontal) { for (int x = 0; x < 16; x++) heights[sel * 16 + x] = t[15 - x]; angles[sel] = (byte) (-(angles[sel] & 255)); }
@@ -209,9 +233,9 @@ public class CollisionActivity extends Activity {
     }
 
     void save(int req, String name) {
-        if (req == REQ_SH) outBytes = heights.clone();
-        else if (req == REQ_SR) outBytes = rotated();
-        else if (req == REQ_SA) outBytes = angles.clone();
+        if (req == REQ_SH) outBytes = kc ? swapH(heights) : heights.clone();
+        else if (req == REQ_SR) outBytes = rotated(kc ? swapH(heights) : heights);
+        else if (req == REQ_SA) outBytes = kc ? swapA(angles) : angles.clone();
         else outBytes = index.clone();
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -236,9 +260,11 @@ public class CollisionActivity extends Activity {
             if (req == REQ_H) {
                 if (f.length < 16) throw new Exception("archivo demasiado pequeño");
                 heights = Arrays.copyOf(f, 4096);
+                if (kc) heights = swapH(heights);
                 toast("Alturas: " + Math.min(256, f.length / 16) + " baldosas" + (f.length > 4096 ? " (se usaron los primeros 4096 bytes)" : ""));
             } else if (req == REQ_A) {
                 angles = Arrays.copyOf(f, 256);
+                if (kc) angles = swapA(angles);
             } else if (req == REQ_I) {
                 index = f.length == 0 ? new byte[1] : f;
                 blockNo = 0;
@@ -259,7 +285,7 @@ public class CollisionActivity extends Activity {
     }
 
     // ---------------------------------------------------------------- array rotado (mismo algoritmo que SonLVL)
-    byte[] rotated() {
+    byte[] rotated(byte[] heights) {
         byte[] out = new byte[4096];
         for (int i = 0; i < 256; i++) {
             for (int y = 0; y < 16; y++) {
@@ -356,6 +382,8 @@ public class CollisionActivity extends Activity {
         boolean first;
         @Override public boolean onTouchEvent(MotionEvent e) {
             int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN && locked()) return true;
+            if (sel < 2 && kc) return true;
             if (a == MotionEvent.ACTION_DOWN) { push(); first = true; }
             if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE) {
                 float cs = getWidth() / 16f;

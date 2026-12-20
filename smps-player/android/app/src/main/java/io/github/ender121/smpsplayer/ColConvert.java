@@ -77,6 +77,64 @@ final class ColConvert {
         return out;
     }
 
+    /** Error entre la baldosa a (de las tablas ha/ra/aa) y la b (hb/rb/ab): alturas con signo por columna, rotadas y ángulo. */
+    private static int tileErr(byte[] ha, byte[] ra, byte[] aa, int a, byte[] hb, byte[] rb, byte[] ab, int b) {
+        int e = 0;
+        for (int i = 0; i < 16; i++) {
+            e += 8 * Math.abs(ha[a * 16 + i] - hb[b * 16 + i]);
+            e += 4 * Math.abs(ra[a * 16 + i] - rb[b * 16 + i]);
+        }
+        int x = aa[a] & 255, y = ab[b] & 255;
+        if (x == 255) x = 0; if (y == 255) y = 0;                 // $FF = plano en ambos
+        int d = Math.abs(x - y); if (d > 128) d = 256 - d;
+        return e + d;
+    }
+
+    /**
+     * Chaotix → índice de colisión de otro juego SIN cambiar sus tablas: cada baldosa de Chaotix se reemplaza por la más parecida
+     * que ya existe en las tablas de destino (bH alturas, bR rotadas, bA ángulos). Devuelve solo el/los archivos de índice.
+     */
+    static LinkedHashMap<String, byte[]> fromKcToBase(byte[] types, int numBlocks, LevelData.Game t, StringBuilder log,
+                                                      byte[] kcH, byte[] kcR, byte[] kcA, byte[] bH, byte[] bR, byte[] bA) {
+        LinkedHashMap<String, byte[]> out = new LinkedHashMap<String, byte[]>();
+        byte[] kr = any(kcR, 4096) ? kcR : kcH;
+        byte[] ka = kcA != null && kcA.length >= 256 ? kcA : new byte[256];
+        byte[] br = any(bR, 4096) ? bR : bH;
+        int[] map = new int[256]; int[] err = new int[256]; int[] cnt = new int[256];
+        Arrays.fill(map, -1);
+        byte[] idx = new byte[numBlocks];
+        int bad = 0; long total = 0; int flips = 0;
+        for (int b = 0; b < numBlocks; b++) {
+            int ty = b < types.length ? types[b] & 255 : 1;
+            if (ty >= 0xF0) flips++;
+            if (map[ty] < 0) {
+                if (ty == 1) { map[ty] = 0; err[ty] = 0; }          // vacío de Chaotix = baldosa 0 vacía
+                else {
+                    int best = 0, be = Integer.MAX_VALUE;
+                    for (int j = 0; j < 256; j++) {
+                        if (j == 0 && ty != 1) continue;             // la 0 es la vacía: solo para lo vacío
+                        int e = tileErr(kcH, kr, ka, ty, bH, br, bA, j);
+                        if (e < be) { be = e; best = j; }
+                    }
+                    map[ty] = best; err[ty] = be;
+                }
+            }
+            idx[b] = (byte) map[ty]; cnt[ty]++;
+        }
+        if (twoIndexes(t)) { out.put("Collision index 1.bin", idx); out.put("Collision index 2.bin", idx.clone()); }
+        else out.put("Collision index.bin", idx);
+        log.append("Colisión de Chaotix: cada baldosa se reemplazó por la más parecida de las tablas de destino (que no se modifican).\n");
+        StringBuilder sb = new StringBuilder();
+        for (int ty = 0; ty < 256; ty++) if (cnt[ty] > 0 && ty > 1) {
+            int avg = err[ty] / 16 / 8;                              // error medio por columna, en unidades de altura (aprox.)
+            if (avg >= 2) { bad += cnt[ty]; sb.append(sb.length() > 0 ? ", " : "").append(ty).append("→").append(map[ty]).append(" (error ").append(avg).append(")"); }
+        }
+        if (sb.length() > 0) log.append("   Poco parecidas (").append(bad).append(" bloques): ").append(sb).append(". Revisalas en el juego.\n");
+        if (flips > 0) log.append("   ").append(flips).append(" bloques usan índices ≥ $F0 (Chaotix los gira/espeja en juego): Sonic no lo hace, revisalos.\n");
+        if (types.length > 1024) log.append("   El archivo trae 2 planos de colisión de 1024 bloques; se usó solo el primero.\n");
+        return out;
+    }
+
     /** Sonic 1/2/3K/CD → tipo por bloque de Chaotix (solo vacío / sólido: se pierden las formas). */
     static byte[] toKc(byte[] index, int numBlocks, StringBuilder log) {
         byte[] ty = new byte[Math.max(numBlocks, 2048)];

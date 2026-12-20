@@ -55,7 +55,7 @@ public class LevelActivity extends Activity {
     java.util.List<RomScan.Hit> hits = new java.util.ArrayList<RomScan.Hit>();
     int[] nextRom = null;                       // {desplazamiento, bytes comprimidos} del siguiente bloque cargado desde la ROM
     final int[] romOffSlot = new int[NSLOT], romLenSlot = new int[NSLOT];
-    static final int REQ_ROM = 400, REQ_TREE = 401, REQ_KCCOL = 402, REQ_KCROT = 403, REQ_INFO_OPEN = 500, REQ_INFO_SAVE = 501, REQ_SONED = 600;
+    static final int REQ_ROM = 400, REQ_TREE = 401, REQ_KCCOL = 402, REQ_KCROT = 403, REQ_BASEH = 404, REQ_BASER = 405, REQ_BASEA = 406, REQ_INFO_OPEN = 500, REQ_INFO_SAVE = 501, REQ_SONED = 600;
     { for (int i = 0; i < 3; i++) segs.add(new java.util.ArrayList<Seg>()); }
 
     static boolean isSeg(int s) { return s == TILES || s == BLOCKS || s == CHUNKS; }
@@ -316,6 +316,9 @@ public class LevelActivity extends Activity {
                 toast("Colisión de Chaotix cargada: " + f.length + " bloques, " + sol + " con colisión (" + sp + " pendientes). Para conservar las formas cargá también HMaps (alturas), HMapsR y Angles.");
                 return;
             }
+            if (req == REQ_BASEH) { CollisionData.baseH = readAll(u); toast("Destino: alturas cargadas (" + CollisionData.baseH.length + " bytes)"); return; }
+            if (req == REQ_BASER) { CollisionData.baseR = readAll(u); toast("Destino: rotadas cargadas (" + CollisionData.baseR.length + " bytes)"); return; }
+            if (req == REQ_BASEA) { CollisionData.baseA = readAll(u); toast("Destino: ángulos cargados (" + CollisionData.baseA.length + " bytes)"); return; }
             if (req == REQ_KCROT) { CollisionData.kcRot = readAll(u); toast("Alturas rotadas de Chaotix cargadas (" + CollisionData.kcRot.length + " bytes)"); return; }
             if (req == REQ_INFO_OPEN) { infoFile = readAll(u); infoName = displayName(u); infoLoadRecord(); infoDialog(); return; }
             if (req == REQ_INFO_SAVE) {
@@ -808,12 +811,15 @@ public class LevelActivity extends Activity {
     }
 
     void collisionMenu() {
-        final String[] it = {"Abrir alturas (array 1)…", "Abrir ángulos…", "Abrir índice bloque → colisión…", "Leer de la ROM…", "Editor de baldosas / guardar archivos", "Abrir colisión de Chaotix (índice por bloque)…", "Abrir alturas rotadas de Chaotix (HMapsR)…"};
+        final String[] it = {"Abrir alturas (array 1)…", "Abrir ángulos…", "Abrir índice bloque → colisión…", "Leer de la ROM…", "Editor de baldosas / guardar archivos", "Abrir colisión de Chaotix (índice por bloque)…", "Abrir alturas rotadas de Chaotix (HMapsR)…", "Destino Sonic: alturas (array 1)…", "Destino Sonic: rotadas (array 2)…", "Destino Sonic: ángulos…"};
         new AlertDialog.Builder(this).setTitle("Colisión").setItems(it, new android.content.DialogInterface.OnClickListener() {
             public void onClick(android.content.DialogInterface d, int w) {
                 if (w == 3) { collisionFromRom(); return; }
                 if (w == 5) { pickFile(REQ_KCCOL); return; }
                 if (w == 6) { pickFile(REQ_KCROT); return; }
+                if (w == 7) { pickFile(REQ_BASEH); return; }
+                if (w == 8) { pickFile(REQ_BASER); return; }
+                if (w == 9) { pickFile(REQ_BASEA); return; }
                 Intent i = new Intent(LevelActivity.this, CollisionActivity.class);
                 if (w < 3) i.putExtra("open", w + 1);
                 startActivity(i);
@@ -1490,7 +1496,8 @@ public class LevelActivity extends Activity {
         // colisión
         if (t != lv.game) {
             java.util.LinkedHashMap<String, byte[]> cf = null;
-            if (lv.game == LevelData.Game.KC && CollisionData.kcTypes.length > 0) cf = ColConvert.fromKc(CollisionData.kcTypes, c.numBlocks(), t, log, CollisionData.heights, CollisionData.kcRot, CollisionData.angles);
+            if (lv.game == LevelData.Game.KC && CollisionData.kcTypes.length > 0 && CollisionData.baseH.length >= 4096 && CollisionData.baseA.length >= 256 && CollisionData.heights.length >= 4096) cf = ColConvert.fromKcToBase(CollisionData.kcTypes, c.numBlocks(), t, log, CollisionData.heights, CollisionData.kcRot, CollisionData.angles, CollisionData.baseH, CollisionData.baseR, CollisionData.baseA);
+            else if (lv.game == LevelData.Game.KC && CollisionData.kcTypes.length > 0) cf = ColConvert.fromKc(CollisionData.kcTypes, c.numBlocks(), t, log, CollisionData.heights, CollisionData.kcRot, CollisionData.angles);
             else if (lv.game != LevelData.Game.KC && t == LevelData.Game.KC && CollisionData.hasIndex()) {
                 cf = new java.util.LinkedHashMap<String, byte[]>();
                 cf.put("Collision types.bin", ColConvert.toKc(CollisionData.index, c.numBlocks(), log));

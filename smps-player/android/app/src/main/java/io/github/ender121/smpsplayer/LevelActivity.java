@@ -312,7 +312,7 @@ public class LevelActivity extends Activity {
                 byte[] f = readAll(u);
                 CollisionData.kcTypes = f;
                 int sol = 0, sp = 0;
-                for (byte b : f) { if (b != 1) sol++; if ((b & 255) > 1) sp++; }
+                for (byte b : f) { if (b != 0) sol++; if ((b & 255) > 1) sp++; }
                 toast("Colisión de Chaotix cargada: " + f.length + " bloques, " + sol + " con colisión (" + sp + " pendientes). Para conservar las formas cargá también HMaps (alturas), HMapsR y Angles.");
                 return;
             }

@@ -5,7 +5,7 @@ import java.util.LinkedHashMap;
 
 /**
  * Convierte la colisión entre juegos al guardar un nivel convertido.
- *  - Chaotix guarda un «tipo» por bloque (1 byte): es un índice a una tabla de baldosas de colisión de la ROM (0 = bloque lleno/sólido, 1 = vacío, 2+ = pendientes).
+ *  - Chaotix guarda un «tipo» por bloque (1 byte): es un índice a una tabla de baldosas de colisión de la ROM (0 = sin colisión, 1 = bloque lleno/sólido, 2+ = pendientes; así está usado en los niveles reales).
  *  - Sonic 1/2/3K/CD usan una baldosa de colisión por bloque (índice) + tabla de alturas (256 baldosas × 16 columnas con signo) + ángulos.
  */
 final class ColConvert {
@@ -22,7 +22,7 @@ final class ColConvert {
 
     private static boolean any(byte[] b, int n) { if (b == null || b.length < n) return false; for (int i = 0; i < n; i++) if (b[i] != 0) return true; return false; }
 
-    /** Intercambia las baldosas 0 y 1 (en Chaotix 0 = lleno y 1 = vacío; en Sonic la baldosa 0 es la vacía). */
+    /** Intercambia las baldosas 0 y 1 de la tabla de Chaotix (su entrada 0 es el bloque lleno y la 1 el vacío; en Sonic la 0 es la vacía). */
     private static byte[] swap01(byte[] src, int entry, int n) {
         byte[] o = Arrays.copyOf(src, n);
         for (int i = 0; i < entry; i++) { byte t = o[i]; o[i] = o[entry + i]; o[entry + i] = t; }
@@ -42,12 +42,12 @@ final class ColConvert {
         int solid = 0, special = 0, flips = 0;
         boolean[] seen = new boolean[256];
         for (int b = 0; b < numBlocks; b++) {
-            int ty = b < types.length ? types[b] & 255 : 1;
-            if (ty != 1) solid++;
+            int ty = b < types.length ? types[b] & 255 : 0;
+            if (ty != 0) solid++;
             if (ty > 1) { special++; seen[ty] = true; }
             if (ty >= 0xF0) flips++;
-            if (tables) idx[b] = (byte) (ty == 0 ? 1 : ty == 1 ? 0 : ty);   // 0 y 1 se intercambian para que 0 sea vacío como en Sonic
-            else idx[b] = (byte) (ty != 1 ? 1 : 0);
+            if (tables) idx[b] = (byte) ty;   // con las baldosas 0 y 1 de la tabla intercambiadas, el índice de Chaotix sirve tal cual (0 = vacío, 1 = lleno)
+            else idx[b] = (byte) (ty != 0 ? 1 : 0);
         }
         if (tables) {
             out.put("Collision array 1.bin", swap01(kcH, 16, 4096));
@@ -66,7 +66,7 @@ final class ColConvert {
             if (!any(kcA, 256)) log.append("   No se cargaron los ángulos: quedan en 0.\n");
             if (flips > 0) log.append("   ").append(flips).append(" bloques usan índices ≥ $F0 (Chaotix los gira/espeja en juego): Sonic no lo hace, revisalos.\n");
         } else {
-            log.append("Colisión de Chaotix: sin tablas cargadas, todo índice distinto de 1 (1 = vacío en Chaotix) pasa a bloque sólido completo (").append(solid).append(" de ").append(numBlocks).append("), sin pendientes. Cargá las tablas de Chaotix (HMaps, HMapsR, Angles) para conservarlas.\n");
+            log.append("Colisión de Chaotix: sin tablas cargadas, todo índice distinto de 0 (0 = sin colisión en Chaotix) pasa a bloque sólido completo (").append(solid).append(" de ").append(numBlocks).append("), sin pendientes. Cargá las tablas de Chaotix (HMaps, HMapsR, Angles) para conservarlas.\n");
             if (special > 0) {
                 StringBuilder sb = new StringBuilder();
                 for (int i = 2; i < 256; i++) if (seen[i]) sb.append(sb.length() > 0 ? ", " : "").append(i);
@@ -107,15 +107,15 @@ final class ColConvert {
         byte[] idx = new byte[numBlocks];
         int bad = 0; long total = 0; int flips = 0;
         for (int b = 0; b < numBlocks; b++) {
-            int ty = b < types.length ? types[b] & 255 : 1;
+            int ty = b < types.length ? types[b] & 255 : 0;
             if (ty >= 0xF0) flips++;
             if (map[ty] < 0) {
-                if (ty == 1) { map[ty] = 0; err[ty] = 0; }          // vacío de Chaotix = baldosa 0 vacía
+                if (ty == 0) { map[ty] = 0; err[ty] = 0; }          // sin colisión en Chaotix = baldosa 0 vacía
                 else {
                     int best = 0, be = Integer.MAX_VALUE;
                     for (int j = 0; j < 256; j++) {
-                        if (j == 0 && ty != 1) continue;             // la 0 es la vacía: solo para lo vacío
-                        int e = tileErr(kcH, kr, ka, ty, bH, br, bA, j);
+                        if (j == 0) continue;                        // la 0 es la vacía: solo para lo que no tiene colisión
+                        int e = tileErr(kcH, kr, ka, ty == 1 ? 0 : ty, bH, br, bA, j);   // el índice 1 de Chaotix es el bloque lleno (entrada 0 de su tabla)
                         if (e < be) { be = e; best = j; }
                     }
                     map[ty] = best; err[ty] = be;
@@ -162,10 +162,9 @@ final class ColConvert {
     /** Sonic 1/2/3K/CD → tipo por bloque de Chaotix (solo vacío / sólido: se pierden las formas). */
     static byte[] toKc(byte[] index, int numBlocks, StringBuilder log) {
         byte[] ty = new byte[Math.max(numBlocks, 2048)];
-        java.util.Arrays.fill(ty, (byte) 1);
         int solid = 0;
-        for (int b = 0; b < numBlocks && b < index.length; b++) if (index[b] != 0) { ty[b] = 0; solid++; }
-        log.append("Colisión hacia Chaotix: cada bloque con baldosa de colisión distinta de 0 pasa a índice 0 (sólido) y los demás a 1 (vacío) (").append(solid).append(" sólidos). Se pierden las pendientes y los ángulos, porque Chaotix no los usa.\n");
+        for (int b = 0; b < numBlocks && b < index.length; b++) if (index[b] != 0) { ty[b] = 1; solid++; }
+        log.append("Colisión hacia Chaotix: cada bloque con baldosa de colisión distinta de 0 pasa a índice 1 (sólido) y los demás a 0 (sin colisión) (").append(solid).append(" sólidos). Se pierden las pendientes y los ángulos, porque Chaotix no los usa.\n");
         return ty;
     }
 

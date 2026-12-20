@@ -5,7 +5,7 @@ final class CollisionData {
     static byte[] heights = new byte[4096];    // 256 baldosas × 16 columnas con signo
     static byte[] angles = new byte[256];
     static byte[] index = new byte[0];         // un byte por bloque 16×16 (vacío = sin cargar)
-    static byte[] kcTypes = new byte[0];       // Chaotix: un «tipo» de colisión por bloque (0 sólido, 1 vacío, otros = pendientes)
+    static byte[] kcTypes = new byte[0];       // Chaotix: un «tipo» de colisión por bloque (0 sin colisión, 1 sólido, otros = pendientes)
     static byte[] kcRot = new byte[0];         // Chaotix: tabla de alturas rotadas (HMapsR.bin)
     // Tablas de destino (Sonic): si están cargadas, Chaotix se convierte a ellas sin modificarlas
     static byte[] baseH = new byte[0], baseR = new byte[0], baseA = new byte[0];

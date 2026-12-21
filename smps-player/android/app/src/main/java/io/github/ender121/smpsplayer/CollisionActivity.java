@@ -30,7 +30,7 @@ import java.util.Arrays;
  * el índice bloque → baldosa de colisión y el array rotado (array 2, que se genera solo al guardar).
  */
 public class CollisionActivity extends Activity {
-    static final int REQ_H = 1, REQ_A = 2, REQ_I = 3, REQ_SH = 11, REQ_SR = 12, REQ_SA = 13, REQ_SI = 14;
+    static final int REQ_H = 1, REQ_A = 2, REQ_I = 3, REQ_SH = 11, REQ_SR = 12, REQ_SA = 13, REQ_SI = 14, REQ_TILES = 4, REQ_BLOCKS = 5, REQ_PAL = 6;
 
     byte[] heights = new byte[4096];       // 256 baldosas × 16 columnas, con signo
     byte[] angles = new byte[256];
@@ -81,6 +81,13 @@ public class CollisionActivity extends Activity {
         l1.addView(btn("Guardar índice", new View.OnClickListener() { public void onClick(View v) { save(REQ_SI, kc ? "Collision.bin" : "collision_index.bin"); } }));
         r1.addView(l1);
         root.addView(r1);
+        HorizontalScrollView r0 = new HorizontalScrollView(this);
+        LinearLayout l0 = new LinearLayout(this);
+        l0.addView(btn("Abrir baldosas (.nem)", new View.OnClickListener() { public void onClick(View v) { pick(REQ_TILES); } }));
+        l0.addView(btn("Abrir bloques (.eni)", new View.OnClickListener() { public void onClick(View v) { pick(REQ_BLOCKS); } }));
+        l0.addView(btn("Abrir paleta", new View.OnClickListener() { public void onClick(View v) { pick(REQ_PAL); } }));
+        r0.addView(l0);
+        root.addView(r0, 0);
 
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -274,6 +281,7 @@ public class CollisionActivity extends Activity {
                 return;
             }
             byte[] f = readAll(u);
+            if (req == REQ_TILES || req == REQ_BLOCKS || req == REQ_PAL) { loadArt(req, f, u); return; }
             if (req == REQ_H) {
                 if (f.length < 16) throw new Exception("archivo demasiado pequeño");
                 heights = Arrays.copyOf(f, 4096);
@@ -291,6 +299,36 @@ public class CollisionActivity extends Activity {
             refresh();
             if (auto) finish();
         } catch (Exception e) { toast("Error: " + e.getMessage()); }
+    }
+
+    /** Carga baldosas Nemesis, bloques Enigma o una paleta para ver el dibujo de cada bloque sin pasar por el editor de niveles. */
+    void loadArt(int req, byte[] f, Uri u) throws Exception {
+        if (CollisionData.userArt == null) {
+            LevelData l = new LevelData(LevelData.Game.S1);
+            LevelRenderer base = CollisionData.art;
+            LevelRenderer n = new LevelRenderer(l);
+            if (base != null) {
+                n.tiles = base.tiles.clone();
+                for (int i = 0; i < 4; i++) n.pal[i] = base.pal[i].clone();
+                l.blocks = base.lv.blocks.clone();
+            }
+            CollisionData.userArt = n;
+        }
+        LevelRenderer rn = CollisionData.userArt;
+        String name = "";
+        try { android.database.Cursor c = getContentResolver().query(u, null, null, null, null);
+              if (c != null) { try { if (c.moveToFirst()) { int i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME); if (i >= 0) name = c.getString(i); } } finally { c.close(); } } } catch (Exception ignore) {}
+        if (req == REQ_TILES) {
+            GfxCodec.R r = GfxCodec.open(f, name, GfxCodec.detect(f, name) == GfxCodec.RAW && name.toLowerCase().endsWith(".nem") ? GfxCodec.NEM : -1);
+            rn.tiles = r.data; toast("Baldosas: " + r.data.length / 32 + (r.fmt == GfxCodec.RAW ? " (crudo)" : " (" + GfxCodec.NAMES[r.fmt] + ")"));
+        } else if (req == REQ_BLOCKS) {
+            GfxCodec.R r = GfxCodec.open(f, name, -1);
+            rn.lv.setBlocks(r.data); toast("Bloques: " + rn.lv.numBlocks() + (r.fmt == GfxCodec.RAW ? " (crudo)" : " (" + GfxCodec.NAMES[r.fmt] + ")"));
+        } else {
+            if (f.length >= 32) rn.loadPalette(f, 0);
+            toast("Paleta: " + Math.min(4, f.length / 32) + " líneas");
+        }
+        edit.invalidate();
     }
 
     private byte[] readAll(Uri u) throws Exception {
@@ -392,7 +430,7 @@ public class CollisionActivity extends Activity {
             cv.drawColor(0xFF181820);
             float cs = getWidth() / 16f;
             boolean art = false;
-            LevelRenderer rn = CollisionData.art;
+            LevelRenderer rn = CollisionData.userArt != null ? CollisionData.userArt : CollisionData.art;
             if (showArt && rn != null && rn.lv.numBlocks() > 0) {
                 int[] px = new int[256];
                 rn.drawBlock(blockNo, px, 16, 0, 0, false, false);

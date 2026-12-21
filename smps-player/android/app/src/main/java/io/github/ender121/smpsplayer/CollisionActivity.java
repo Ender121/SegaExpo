@@ -45,7 +45,7 @@ public class CollisionActivity extends Activity {
     byte[] clipH; int clipA;
     final ArrayList<byte[]> undo = new ArrayList<byte[]>();   // [4096 + 256] por instantánea
 
-    Grid grid; Edit edit; TextView info; EditText eAngle, eBlock, eIdxVal;
+    Pair pair; Grid grid; Edit edit; TextView info; EditText eAngle, eBlock, eIdxVal;
     TextView idxInfo;
 
     // ---------------------------------------------------------------- UI
@@ -92,6 +92,8 @@ public class CollisionActivity extends Activity {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
 
+        pair = new Pair(this);
+        body.addView(pair, new LinearLayout.LayoutParams(-1, 0));
         grid = new Grid(this);
         body.addView(grid, new LinearLayout.LayoutParams(-1, 0));
         info = new TextView(this); info.setTextSize(13);
@@ -156,8 +158,8 @@ public class CollisionActivity extends Activity {
         setContentView(root);
         root.post(new Runnable() { public void run() {
             int w = grid.getWidth();
-            grid.getLayoutParams().height = w; edit.getLayoutParams().height = w;
-            grid.requestLayout(); edit.requestLayout();
+            grid.getLayoutParams().height = w; edit.getLayoutParams().height = w; pair.getLayoutParams().height = w / 2;
+            grid.requestLayout(); edit.requestLayout(); pair.requestLayout();
         } });
         refresh();
         int ao = getIntent().getIntExtra("open", 0);
@@ -201,7 +203,7 @@ public class CollisionActivity extends Activity {
         int v = blockNo < index.length ? index[blockNo] & 255 : 0;
         eIdxVal.setText(Integer.toHexString(v).toUpperCase());
         idxInfo.setText("Bloque " + blockNo + " → baldosa de colisión " + v + (blockNo >= index.length ? " (fuera del archivo)" : "") + ". Índice con " + index.length + " bloques.");
-        grid.invalidate(); edit.invalidate();
+        grid.invalidate(); edit.invalidate(); pair.invalidate();
     }
 
     String heightsText(int t) {
@@ -383,6 +385,39 @@ public class CollisionActivity extends Activity {
     static boolean solid(byte[] h, int t, int x, int y) {
         int v = h[t * 16 + x];
         return v > 0 ? y >= 16 - v : v < 0 && y < -v;
+    }
+
+    /** El bloque actual: a la izquierda solo el dibujo, a la derecha el dibujo con la colisión que tiene asignada (índice[bloque]). */
+    final class Pair extends View {
+        final Paint p = new Paint();
+        Pair(android.content.Context c) { super(c); }
+        @Override protected void onDraw(Canvas cv) {
+            cv.drawColor(0xFF101018);
+            float side = Math.min(getHeight(), getWidth() / 2f) - 8;
+            if (side <= 0) return;
+            float x0 = (getWidth() / 2f - side) / 2f, x1 = getWidth() / 2f + x0, y0 = (getHeight() - side) / 2f, cs = side / 16f;
+            LevelRenderer rn = CollisionData.userArt != null ? CollisionData.userArt : CollisionData.art;
+            android.graphics.Bitmap bm = null;
+            if (rn != null && rn.lv.numBlocks() > 0) {
+                int[] px = new int[256];
+                rn.drawBlock(blockNo, px, 16, 0, 0, false, false);
+                bm = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888);
+                bm.setPixels(px, 0, 16, 0, 0, 16, 16);
+            }
+            p.setFilterBitmap(false); p.setStyle(Paint.Style.FILL);
+            for (int k = 0; k < 2; k++) {
+                float ox = k == 0 ? x0 : x1;
+                p.setColor(0xFF303040); cv.drawRect(ox, y0, ox + side, y0 + side, p);
+                if (bm != null) cv.drawBitmap(bm, null, new android.graphics.RectF(ox, y0, ox + side, y0 + side), p);
+            }
+            int t = blockNo < index.length ? index[blockNo] & 255 : 0;
+            p.setColor(0xA0FF3030);
+            for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++)
+                if (solid(heights, t, x, y)) cv.drawRect(x1 + x * cs, y0 + y * cs, x1 + (x + 1) * cs, y0 + (y + 1) * cs, p);
+            p.setColor(0xFFFFFFFF); p.setTextSize(24);
+            cv.drawText("Bloque " + blockNo, x0, y0 - 4 < 24 ? 24 : y0 - 4, p);
+            cv.drawText("colisión " + t, x1, y0 - 4 < 24 ? 24 : y0 - 4, p);
+        }
     }
 
     /** Las 256 baldosas, 16 por fila. */

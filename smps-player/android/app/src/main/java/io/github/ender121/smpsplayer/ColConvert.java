@@ -51,7 +51,7 @@ final class ColConvert {
         }
         if (tables) {
             out.put("Collision array 1.bin", swap01(kcH, 16, 4096));
-            out.put("Collision array 2.bin", swap01(any(kcR, 4096) ? kcR : kcH, 16, 4096));
+            out.put("Collision array 2.bin", swap01(CollisionActivity.rotated(kcH), 16, 4096));
             out.put("Collision angles.bin", any(kcA, 256) ? swap01(kcA, 1, 256) : new byte[256]);
         } else {
             out.put("Collision array 1.bin", fullBlockHeights());
@@ -62,7 +62,7 @@ final class ColConvert {
         else out.put("Collision index.bin", idx);
         if (tables) {
             log.append("Colisión de Chaotix: se usaron las tablas de alturas y ángulos de Chaotix (baldosas 0 y 1 intercambiadas: 0 = vacío, 1 = lleno). ").append(solid).append(" de ").append(numBlocks).append(" bloques con colisión.\n");
-            if (!any(kcR, 4096)) log.append("   No se cargó la tabla rotada (HMapsR): el array 2 es copia del array 1 y las paredes no serán exactas.\n");
+            log.append("   El array 2 (alturas rotadas) se generó girando las alturas, con el mismo método que reproduce el array 2 original de S1.\n");
             if (!any(kcA, 256)) log.append("   No se cargaron los ángulos: quedan en 0.\n");
             if (flips > 0) log.append("   ").append(flips).append(" bloques usan índices ≥ $F0 (Chaotix los gira/espeja en juego): Sonic no lo hace, revisalos.\n");
         } else {
@@ -127,7 +127,7 @@ final class ColConvert {
     static LinkedHashMap<String, byte[]> fromKcToBase(byte[] types, int numBlocks, LevelData.Game t, StringBuilder log,
                                                       byte[] kcH, byte[] kcR, byte[] kcA, byte[] bH, byte[] bR, byte[] bA) {
         LinkedHashMap<String, byte[]> out = new LinkedHashMap<String, byte[]>();
-        byte[] kr = any(kcR, 4096) ? kcR : kcH;
+        byte[] kr = CollisionActivity.rotated(kcH);      // HMapsR de Chaotix está guardada de abajo hacia arriba y con otro signo: se gira desde las alturas (igual que el array 2 de S1)
         byte[] ka = kcA != null && kcA.length >= 256 ? kcA : new byte[256];
         byte[] br = any(bR, 4096) ? bR : bH;
         int[] map = new int[256]; int[] err = new int[256]; int[] cnt = new int[256];

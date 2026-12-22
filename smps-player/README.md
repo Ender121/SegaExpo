@@ -322,3 +322,14 @@ En el editor de niveles, «Reordenar» (junto a Duplicar y Borrar chunk): subir 
 - **Modo Chaotix**: si el juego del editor es Chaotix, el editor trabaja con el tipo por bloque (0 sin colisión, 1 sólido, 2+ pendientes de HMaps). Las baldosas 0 y 1 son fijas; se guarda como `Collision.bin`, `HMaps.bin`, `HMapsR.bin`, `Angles.bin`.
 - **Arte del bloque** (botón «Arte ◐»): el dibujo de 16×16 del bloque se ve detrás de las alturas.
 - **Retocar el resultado de la conversión** (Colisión ▸): después de convertir Chaotix → Sonic se pueden abrir las tablas e índice resultantes (con las baldosas agregadas) para corregirlas y guardarlas.
+
+### Jugar / Demos
+
+El botón **▶ Jugar / Demos** del editor de niveles abre el nivel y lo deja jugar con la física de Sonic 1 (portada de `_incObj/01 Sonic.asm` y de los sensores `FindFloor`/`FindWall`): aceleración, frenado, salto de altura variable, bola, pendientes, caídas, paredes y techos. Usa el índice de colisión, las alturas y los ángulos que tengas cargados, y el sprite de Sonic de las imágenes de SonED2. Controles táctiles provisorios (cruceta y A/B/C).
+
+- **● Grabar / ■ Parar**: graba cada cuadro como en el original (pares *botones, duración-1*).
+- **▶ Reproducir**: vuelve a correr la demo grabada (o una abierta).
+- **Guardar .bin**: la demo en el formato de S1; **Guardar .asm**: líneas `demoinput RC, $62` para pegar en `demodata/`.
+- **Abrir demo**: carga un `.bin` de demo y lo reproduce.
+
+Todavía no hay objetos, anillos, enemigos, loops (el cambio de chunks) ni spindash; la cámara es más simple que la de S1. Funciona con niveles de chunks de 256 px (S1/CD). Probado con GHZ1 del desensamblado: corre por el suelo, sube pendientes y choca con las paredes.

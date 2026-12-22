@@ -169,6 +169,10 @@ public class LevelActivity extends Activity {
             view.invalidate(); } }), wc());
         tools4.addView(tb("Col. gotero", LevelView.COLPICK), wc());
         tools4.addView(tb("Col. pincel", LevelView.COLSET), wc());
+        tools4.addView(btn("▶ Jugar / Demos", new View.OnClickListener() { public void onClick(View v) {
+            CollisionData.art = rn;
+            startActivity(new Intent(LevelActivity.this, DemoActivity.class));
+        } }), wc());
         tools4.addView(tb("Col. editar", LevelView.COLEDIT), wc());
         tools4.addView(tb("Col. destino", LevelView.COLCONV), wc());
         tsv.addView(tools4);

@@ -342,7 +342,7 @@ public class CollisionActivity extends Activity {
     }
 
     // ---------------------------------------------------------------- array rotado (mismo algoritmo que SonLVL)
-    byte[] rotated(byte[] heights) {
+    static byte[] rotated(byte[] heights) {
         byte[] out = new byte[4096];
         for (int i = 0; i < 256; i++) {
             for (int y = 0; y < 16; y++) {

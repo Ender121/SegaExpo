@@ -61,6 +61,10 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false" />
         <activity
+            android:name=".DemoActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false" />
+        <activity
             android:name=".LevelActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false" />

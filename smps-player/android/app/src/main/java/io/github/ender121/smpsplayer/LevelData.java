@@ -28,7 +28,7 @@ final class LevelData {
     static final class Ring { int x, y; }
 
     Game game = Game.S2;
-    /** Tope de chunks de 256 px al convertir a S1/CD (incluye el chunk 0 en blanco); 0 = el del juego (128). */
+    /** Tope de chunks de 256 px guardados al convertir a S1/CD (el chunk «vacío» no cuenta); 0 = el del juego ($7F). */
     static int chunkLimit = 0;
     int[] blocks = new int[0];        // 4 palabras por bloque
     int[] chunks = new int[0];        // chunkSide()² palabras por chunk
@@ -437,11 +437,11 @@ final class LevelData {
                     outp[p] = new int[w * 2 * h * 2]; od[p][0] = w * 2; od[p][1] = h * 2;
                     for (int y = 0; y < h && pl[p].length >= w * h; y++)
                         for (int x = 0; x < w; x++) {
-                            int id = pl[p][y * w + x] & 0x7F;
+                            int id = (pl[p][y * w + x] & 0x7F) - 1;           // el valor k del layout es el chunk k-1 (0 = vacío)
                             for (int q = 0; q < 4; q++) {
                                 int dx = q & 1, dy = q >> 1;
                                 int[] c = new int[64];
-                                if (id < n) for (int by = 0; by < 8; by++) for (int bx = 0; bx < 8; bx++)
+                                if (id >= 0 && id < n) for (int by = 0; by < 8; by++) for (int bx = 0; bx < 8; bx++)
                                     c[by * 8 + bx] = chunkWordS1toS2(chunks[id * cw + (dy * 8 + by) * 16 + dx * 8 + bx]);
                                 int k = intern(pool, idx, c);
                                 if (k > 255) throw new Exception("salen más de 256 chunks de 128 px y el layout solo puede nombrar 256");
@@ -455,7 +455,7 @@ final class LevelData {
             } else {                                               // 128 px → de 4 en 4 a 256 px, según cómo están colocados en el layout
                 int[][] pl = {fg, bg}; int[][] dim = {{fgW, fgH}, {bgW, bgH}};
                 int limit = 0x80;                                  // S1/CD: ids 0..$7F (el 0 es el chunk en blanco)
-                if (chunkLimit > 1 && chunkLimit < limit) limit = chunkLimit;   // tope propio (p. ej. por la RAM de chunks del hack); cuenta el chunk 0 en blanco
+                if (chunkLimit > 0 && chunkLimit + 1 < limit) limit = chunkLimit + 1;   // tope propio (p. ej. por la RAM de chunks del hack): chunks guardados en el archivo; el vacío (pool 0) no se guarda
                 // El 2×2 puede empezar en cualquier chunk: se prueban las 4 alineaciones del FG y del BG y se elige la que
                 // da menos chunks de 256 px distintos (el FG se desplaza 128 px, y con él objetos, anillos, inicio y límites).
                 int bestF = 0, bestB = 0, bestN = Integer.MAX_VALUE;
@@ -508,15 +508,17 @@ final class LevelData {
                     pool.clear(); pool.addAll(np);
                     for (int[] pl2 : ids) for (int i = 0; i < pl2.length; i++) pl2[i] = map[pl2[i]];
                     log.append("ATENCIÓN: ").append(replaced).append(" chunks de 256 px no entraban (")
-                        .append(chunkLimit > 1 && chunkLimit < 0x80 ? "tope elegido" : t == Game.SCD ? "Sonic CD" : "Sonic 1").append(": ").append(limit).append(" con el chunk 0 en blanco): se fundieron de a pares los más parecidos, empezando por los menos usados y dando prioridad al plano FG; revisá las zonas con detalle raro.\n");
+                        .append(chunkLimit > 0 && chunkLimit < 0x7F ? "tope elegido" : t == Game.SCD ? "Sonic CD" : "Sonic 1").append(": ").append(limit - 1).append(" chunks guardados): se fundieron de a pares los más parecidos, empezando por los menos usados y dando prioridad al plano FG; revisá las zonas con detalle raro.\n");
                 }
                 int[][] outp = ids;
                 nfg = outp[0]; nfw = od[0][0]; nfh = od[0][1]; nbg = outp[1]; nbw = od[1][0]; nbh = od[1][1];
                 if (n > 0) log.append("Los chunks de 128 px se juntan de 4 en 4 (2×2 en el layout) en chunks de 256 px y los repetidos se unifican; el layout pasa a la mitad de ancho y de alto (redondeado hacia arriba).\n");
                 log.append("Solo se usa la primera ruta de colisión de los chunks.\n");
             }
-            int[] flat = new int[pool.size() * (to1 ? 256 : 64)];
-            for (int i = 0; i < pool.size(); i++) System.arraycopy(pool.get(i), 0, flat, i * (to1 ? 256 : 64), to1 ? 256 : 64);
+            // En S1/CD el valor k del layout es el chunk k-1 (el 0 es «vacío» y no ocupa lugar en el archivo): el chunk en blanco del pool no se guarda.
+            int first = to1 ? 1 : 0, cwOut = to1 ? 256 : 64;
+            int[] flat = new int[(pool.size() - first) * cwOut];
+            for (int i = first; i < pool.size(); i++) System.arraycopy(pool.get(i), 0, flat, (i - first) * cwOut, cwOut);
             o.chunks = n > 0 ? flat : new int[0];
         }
         // límites del layout de cada formato

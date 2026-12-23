@@ -1526,7 +1526,7 @@ public class LevelActivity extends Activity {
         et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         et.setText(String.valueOf(LevelData.chunkLimit));
         new AlertDialog.Builder(this).setTitle("Máximo de chunks de 256 px")
-            .setMessage("Al convertir de un juego de chunks de 128 px a Sonic 1 / CD, el nivel se ajusta a este tope (cuenta el chunk 0 en blanco). 0 = el máximo del juego (128). Si tu hack tiene menos RAM para chunks, poné el número que entre.")
+            .setMessage("Al convertir de un juego de chunks de 128 px a Sonic 1 / CD, el nivel se ajusta a este tope (son los chunks que quedan en el archivo; el chunk vacío no cuenta). 0 = el máximo del juego (127). Si tu hack tiene menos RAM para chunks, poné el número que entre.")
             .setView(et)
             .setPositiveButton("OK", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
                 int v = 0;

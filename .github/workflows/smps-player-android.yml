@@ -1,0 +1,113 @@
+name: smps-player-android
+
+on:
+  push:
+    branches: [main, master]
+    paths: ['smps-player/**', '.github/workflows/smps-player-android.yml']
+    tags: ['smps-player-v*']
+  pull_request:
+    paths: ['smps-player/**', '.github/workflows/smps-player-android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # para adjuntar el APK a un release
+  actions: read     # para bajar el toolchain m68k del workflow smps-player-toolchain
+
+jobs:
+  apk:
+    timeout-minutes: 60
+    name: APK (minSdk 21, armeabi-v7a + arm64-v8a)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Componentes del SDK de Android
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Clave de firma (depuración) para que el APK se pueda instalar
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: PicoDrive (modo --pico; licencia propia, uso no comercial; no se incluye en el repo)
+        run: |
+          git init picodrive && cd picodrive
+          git remote add origin https://github.com/notaz/picodrive.git
+          git fetch --depth 1 origin 26ecb2b6358fefba24e3d68b9eb2efba7f10d5ee
+          git checkout FETCH_HEAD
+          git submodule update --init --recursive --depth 1
+          echo "PICODRIVE_DIR=$PWD" >> "$GITHUB_ENV"
+
+      - name: Herramientas de "Compilar disassembly" (Lua, AS de Clownacy, p2bin)
+        run: |
+          smps-player/buildtools/prepare.sh "$RUNNER_TEMP/buildtools"
+          echo "BUILDTOOLS_SRC=$RUNNER_TEMP/buildtools" >> "$GITHUB_ENV"
+
+      - name: Toolchain m68k + SGDK (si ya hay una compilación del workflow smps-player-toolchain)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RID=$(gh run list --workflow smps-player-toolchain.yml --status success --limit 1 --json databaseId -q '.[0].databaseId' || true)
+          if [ -n "$RID" ]; then
+            mkdir -p "$RUNNER_TEMP/tcassets" "$RUNNER_TEMP/tcdl"
+            if gh run download "$RID" -n m68k-sgdk-android-armv7 -D "$RUNNER_TEMP/tcdl"; then
+              mv "$RUNNER_TEMP/tcdl/m68k-sgdk-android-armv7.zip" "$RUNNER_TEMP/tcassets/m68k-sgdk.zip"
+              ls -lh "$RUNNER_TEMP/tcassets"
+              echo "TOOLCHAIN_ASSETS=$RUNNER_TEMP/tcassets" >> "$GITHUB_ENV"
+            fi
+          else
+            echo "No hay toolchain compilado todavía: el APK sale sin compilador."
+          fi
+
+      - name: Compilar APK
+        working-directory: smps-player/android
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Comprobar ABIs y minSdk
+        run: |
+          APK=smps-player/android/app/build/outputs/apk/release/app-release.apk
+          unzip -l "$APK" | grep -E "lib/(armeabi-v7a|arm64-v8a)/libsmpsjni.so"
+          for abi in armeabi-v7a arm64-v8a; do
+            unzip -l "$APK" | grep -q "lib/$abi/libsmpsjni.so" || { echo "falta $abi"; exit 1; }
+          done
+          for abi in armeabi-v7a arm64-v8a; do
+            unzip -l "$APK" | grep -q "lib/$abi/libsmpspico.so" || { echo "falta libsmpspico en $abi"; exit 1; }
+          done
+          for abi in armeabi-v7a arm64-v8a; do
+            for t in liblua.so libasl.so libp2bin.so; do
+              unzip -l "$APK" | grep -q "lib/$abi/$t" || { echo "falta $t en $abi"; exit 1; }
+            done
+          done
+          unzip -l "$APK" | grep -q "assets/bt/msg/as.msg" || { echo "faltan los mensajes de AS"; exit 1; }
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$APK" | grep -E "^package|sdkVersion|native-code"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$APK" | grep -q "^minSdkVersion:'21'\|sdkVersion:'21'" || { echo "minSdk != 21"; exit 1; }
+          cp "$APK" smps-player-android.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smps-player-android
+          path: smps-player-android.apk
+          if-no-files-found: error
+
+      - name: Adjuntar al release
+        if: startsWith(github.ref, 'refs/tags/smps-player-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: smps-player-android.apk
+          generate_release_notes: true

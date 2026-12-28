@@ -30,7 +30,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Compilar disassembly: se elige la carpeta del disassembly (p. ej. skdisasm), un .bat de compilación
+ * Compilar disassembly (incluye Python 3 + Pillow): se elige la carpeta del disassembly (p. ej. skdisasm), un .bat de compilación
  * (buildSK.bat, build.bat...) y se ejecuta en el teléfono con Lua + AS + p2bin empaquetados en la APK.
  */
 public class BuildActivity extends Activity {
@@ -65,7 +65,7 @@ public class BuildActivity extends Activity {
         root.addView(title);
 
         scriptBtn = new Button(this);
-        scriptBtn.setText("1. Elegir script (.bat o .lua)");
+        scriptBtn.setText("1. Elegir script (.bat, .lua o .py)");
         scriptBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -235,6 +235,8 @@ public class BuildActivity extends Activity {
         long start = System.currentTimeMillis() - 2000;
         String result;
         try {
+            // Volver a copiar lo que se haya cambiado en la carpeta (p. ej. un PNG reemplazado).
+            new DocTree(getContentResolver(), tree).pull(work, progress);
             final Map<String, String> env = prepareTools();
             final String nat = getApplicationInfo().nativeLibraryDir;
             BatRunner r = new BatRunner(new BatRunner.Tools() {
@@ -246,22 +248,41 @@ public class BuildActivity extends Activity {
                 }
             }, env, new BatRunner.Log() { public void line(String s) { log(s); } });
             runner = r;
+            final PyRunner.Sink pyLog = new PyRunner.Sink() { public void line(String s) { log(s); } };
+            r.setPython(new BatRunner.Script() {
+                public int run(File script, List<String> args, File cwd) {
+                    return PyRunner.run(BuildActivity.this, script, args, cwd, pyLog);
+                }
+            });
             File script = locateScript();
-            File runBat = script;
-            if (script.getName().toLowerCase(Locale.ROOT).endsWith(".lua")) {
-                // Un .lua se ejecuta como si el .bat fuera: lua <script>, desde su carpeta.
-                runBat = new File(script.getParentFile(), "__ender_run.bat");
-                FileOutputStream ro = new FileOutputStream(runBat);
-                ro.write(("lua \"" + script.getName() + "\"\r\n").getBytes("ISO-8859-1"));
-                ro.close();
+            int rc = 0;
+            // Fondos 32X: se convierten los PNG antes de armar la ROM.
+            File fondos = new File(script.getParentFile(), "32X/sh2/mars_bgs.py");
+            if (fondos.isFile()) {
+                log("--- Convirtiendo fondos (PNG) ---");
+                rc = PyRunner.run(this, fondos, new ArrayList<String>(), fondos.getParentFile(), pyLog);
+                env.put("ENDER_FONDOS", "1");
             }
-            int rc = r.run(runBat);
-            if (runBat != script) runBat.delete();
+            if (rc == 0) {
+                File runBat = script;
+                String low = script.getName().toLowerCase(Locale.ROOT);
+                if (low.endsWith(".lua") || low.endsWith(".py")) {
+                    // Un .lua o .py se ejecuta como si el .bat fuera: <programa> <script>, desde su carpeta.
+                    runBat = new File(script.getParentFile(), "__ender_run.bat");
+                    FileOutputStream ro = new FileOutputStream(runBat);
+                    ro.write(((low.endsWith(".py") ? "python" : "lua") + " \"" + script.getName() + "\"\r\n").getBytes("ISO-8859-1"));
+                    ro.close();
+                }
+                rc = r.run(runBat);
+                if (runBat != script) runBat.delete();
+            }
             // Devolver a la carpeta original lo que se haya generado (ROM, .lst, .log...).
             log("--- Guardando resultados en la carpeta original ---");
             int n = new DocTree(getContentResolver(), tree).push(work, start, progress);
             romOut = findRom(work, start);
-            result = rc == 0 && romOut != null
+            result = rc == 0 && romOut == null && script.getName().toLowerCase(Locale.ROOT).endsWith(".py")
+                ? "Listo. " + n + " archivos guardados en la carpeta."
+                : rc == 0 && romOut != null
                 ? "Listo: " + romOut.getName() + " (" + romOut.length() / 1024 + " KB). " + n + " archivos guardados en la carpeta."
                 : (rc != 0 ? "Terminó con error (código " + rc + "). Revisa el registro." : "Terminó pero no se encontró ninguna ROM nueva.");
         } catch (Throwable e) {

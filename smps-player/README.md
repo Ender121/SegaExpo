@@ -333,3 +333,9 @@ El botón **▶ Jugar / Demos** del editor de niveles abre el nivel y lo deja ju
 - **Abrir demo**: carga un `.bin` de demo y lo reproduce.
 
 Todavía no hay objetos, anillos, enemigos, loops (el cambio de chunks) ni spindash; la cámara es más simple que la de S1. Funciona con niveles de chunks de 256 px (S1/CD). Probado con GHZ1 del desensamblado: corre por el suelo, sube pendientes y choca con las paredes.
+
+## Python en "Compilar disassembly"
+
+La APK incluye Python 3.11 con Pillow (Chaquopy). Desde un `.bat` se puede usar `python script.py` (o `py`, `python3`), y también elegir un `.py` directamente. Si el disassembly tiene `32X/sh2/mars_bgs.py`, los fondos se convierten desde los PNG antes de compilar. Python se ejecuta dentro de la app: no hay `subprocess` ni un ejecutable `python`.
+
+Para compilar la APK hace falta Python 3.11 en la máquina de compilación.

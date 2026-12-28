@@ -28,6 +28,11 @@ public class BatRunner {
     }
     public interface Log { void line(String s); }
 
+    /** Ejecuta un .py con el Python de la APK y devuelve su código de salida. */
+    public interface Script { int run(File script, List<String> args, File cwd); }
+    private Script python;
+    public void setPython(Script s) { python = s; }
+
     private final Tools tools;
     private final Log log;
     private final Map<String, String> env = new HashMap<String, String>();
@@ -407,6 +412,21 @@ public class BatRunner {
         String p = stripQuotes(prog).replace('\\', '/');
         String base = p.substring(p.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
         if (base.endsWith(".exe") || base.endsWith(".com")) base = base.substring(0, base.length() - 4);
+        // "python x.py ...", "py x.py" o el .py solo: Python dentro de la app.
+        boolean isPy = base.equals("python") || base.equals("python3") || base.equals("py");
+        if (python != null && (isPy || base.endsWith(".py"))) {
+            List<String> a = new ArrayList<String>();
+            for (String x : args) a.add(stripQuotes(x).replace('\\', '/'));
+            while (isPy && !a.isEmpty() && a.get(0).startsWith("-") && !a.get(0).equals("-m")) a.remove(0);
+            if (isPy && (a.isEmpty() || a.get(0).equals("-m"))) {
+                log.line("En el teléfono solo se ejecutan scripts .py (sin -m ni modo interactivo).");
+                errorlevel = 9009; return null;
+            }
+            File script = file(isPy ? a.remove(0) : p);
+            if (echo) log.line("> python " + script.getName() + " " + join(a));
+            errorlevel = python.run(script, a, cwd);
+            return null;
+        }
         String exe = tools.resolve(base);
         List<String> cmd = new ArrayList<String>();
         if (exe == null) {

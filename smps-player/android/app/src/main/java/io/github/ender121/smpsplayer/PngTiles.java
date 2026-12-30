@@ -103,6 +103,7 @@ final class PngTiles {
         boolean columns;        // baldosas por columnas (orden de sprite); no se usa con dedupe
         boolean dedupe;         // quitar repetidas (también espejadas) y generar mapa
         boolean cornerTransparent;
+        int frameRows;          // alto en baldosas de cada frame apilado (GIF); 0 = una sola imagen
         byte[] existing = new byte[0];   // baldosas a continuación de las cuales se añade
     }
 
@@ -183,7 +184,11 @@ final class PngTiles {
         int[] px = new int[64];
         for (int n = 0; n < count; n++) {
             boolean byCol = o.columns && !o.dedupe;
-            int tx = byCol ? n / r.rows : n % r.cols, ty = byCol ? n % r.rows : n / r.cols;
+            int tx = n % r.cols, ty = n / r.cols;
+            if (byCol) {             // por columnas dentro de cada frame, para que cada frame quede junto
+                int fr = o.frameRows > 0 ? o.frameRows : r.rows, m = n % (r.cols * fr);
+                tx = m / fr; ty = n / (r.cols * fr) * fr + m % fr;
+            }
             int line = 0;
             if (o.mode == KEEP_INDEX) {
                 int[] votes = new int[16];

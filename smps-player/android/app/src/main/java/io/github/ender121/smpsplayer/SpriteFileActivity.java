@@ -25,7 +25,7 @@ import java.util.Arrays;
 
 /** Editor de gráficos de archivo: .nem (Nemesis), .kos (Kosinski), .kosm (Kosinski con módulos) o crudos (baldosas 4 bits, 32 bytes cada una). */
 public class SpriteFileActivity extends Activity {
-    private static final int REQ_OPEN = 31, REQ_SAVE = 32, REQ_PAL = 33, REQ_ENI = 34, REQ_SAVEMAP = 35, REQ_PNG = 36, REQ_SAVEPAL = 37;
+    private static final int REQ_OPEN = 31, REQ_SAVE = 32, REQ_PAL = 33, REQ_ENI = 34, REQ_SAVEMAP = 35, REQ_PNG = 36, REQ_SAVEPAL = 37, REQ_MERGE = 38;
     private boolean imported;    // baldosas venidas de un PNG: «Formato» solo cambia cómo se guardan
     private static final int[] COLS = {8, 16, 24, 32, 40};
     private static final int[][] BLOCKS = {{1, 1}, {2, 1}, {1, 2}, {2, 2}, {3, 2}, {2, 3}, {3, 3}, {4, 4}};
@@ -36,9 +36,15 @@ public class SpriteFileActivity extends Activity {
     private Spinner blockSpin;
     private byte[] file, data = new byte[0], tail = new byte[0];
     private String name = "gráficos";
-    private int fmt;     // 0 crudo, 1 Nemesis, 2 Kosinski, 3 KosinskiM
-    private static final String[] FMT = {"Crudo", "Nemesis", "Kosinski", "KosinskiM"};
-    private static final String[] EXT = {".bin", ".nem", ".kos", ".kosm"};
+    private int fmt;     // formato con el que se abrió / se guardará: índice en FMT
+    private int saveChoice;     // última opción elegida en «Guardar como»
+    private static final String[] FMT = {"Crudo", "Nemesis", "Kosinski", "KosinskiM", "SSC", "RNC"};
+    private static final String[] EXT = {".bin", ".nem", ".kos", ".kosm", ".ssc", ".rnc"};
+    // Opciones de «Guardar como»: nombre, formato, extensión.
+    private static final String[] SAVE_NAMES = {"Sin comprimir (.unc)", "Sin comprimir (.bin)", "Nemesis (.nem)", "Kosinski (.kos)",
+            "Kosinski con módulos (.kosm)", "SSC, Spinball (.ssc)", "RNC, 3D Blast (.rnc)"};
+    private static final int[] SAVE_FMT = {0, 0, 1, 2, 3, 4, 5};
+    private static final String[] SAVE_EXT = {".unc", ".bin", ".nem", ".kos", ".kosm", ".ssc", ".rnc"};
     private int palPreset;
     private byte[] palFile;
     private int palLine;
@@ -79,7 +85,7 @@ public class SpriteFileActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
 
         LinearLayout r1 = new LinearLayout(this);
-        r1.addView(btn("Abrir .nem/.kos/.kosm/crudo", new View.OnClickListener() { public void onClick(View v) { pick(REQ_OPEN); } }), lp());
+        r1.addView(btn("Abrir baldosas", new View.OnClickListener() { public void onClick(View v) { pick(REQ_OPEN); } }), lp());
         saveBtn = btn("Guardar", new View.OnClickListener() { public void onClick(View v) { save(); } });
         saveBtn.setEnabled(false);
         r1.addView(saveBtn, lp());
@@ -88,8 +94,8 @@ public class SpriteFileActivity extends Activity {
         LinearLayout r2 = new LinearLayout(this);
         fmtBtn = btn("Formato: Nemesis", new View.OnClickListener() { public void onClick(View v) {
             if (file == null) return;
-            if (imported) { fmt = (fmt + 1) % 4; fmtBtn.setText("Formato: " + FMT[fmt]); info(); return; }
-            parse((fmt + 1) % 4);
+            if (imported) { fmt = (fmt + 1) % FMT.length; fmtBtn.setText("Formato: " + FMT[fmt]); info(); return; }
+            parse((fmt + 1) % FMT.length);
         } });
         r2.addView(fmtBtn, lp());
         palBtn = btn("Paleta: gris", new View.OnClickListener() { public void onClick(View v) { nextPalette(); } });
@@ -98,7 +104,8 @@ public class SpriteFileActivity extends Activity {
         root.addView(r2);
 
         LinearLayout rPng = new LinearLayout(this);
-        rPng.addView(btn("Importar PNG → baldosas", new View.OnClickListener() { public void onClick(View v) { pick(REQ_PNG); } }), lp());
+        rPng.addView(btn("Importar PNG/GIF", new View.OnClickListener() { public void onClick(View v) { pick(REQ_PNG); } }), lp());
+        rPng.addView(btn("Fusionar archivos", new View.OnClickListener() { public void onClick(View v) { pickMerge(); } }), lp());
         rPng.addView(btn("Guardar paleta", new View.OnClickListener() { public void onClick(View v) { savePalette(); } }), lp());
         root.addView(rPng);
 
@@ -209,7 +216,9 @@ public class SpriteFileActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data0) {
-        if (res != RESULT_OK || data0 == null || data0.getData() == null) return;
+        if (res != RESULT_OK || data0 == null) return;
+        if (req == REQ_MERGE) { mergePicked(data0); return; }
+        if (data0.getData() == null) return;
         Uri u = data0.getData();
         try {
             if (req == REQ_OPEN) {
@@ -310,11 +319,22 @@ public class SpriteFileActivity extends Activity {
             Kosinski.Block bl = Kosinski.decodeModuled(file, 0);
             return bl != null && bl.data.length > 0 ? bl.data : null;
         }
+        if (f == 4) {
+            Ssc.Block bl = Ssc.decode(file, 0);
+            return bl != null && bl.data.length > 0 ? bl.data : null;
+        }
+        if (f == 5) {
+            Rnc.Block bl = Rnc.decode(file, 0);
+            return bl != null && bl.data.length > 0 ? bl.data : null;
+        }
         return null;
     }
 
     private int detect() {
         String n = name.toLowerCase(java.util.Locale.ROOT);
+        if (n.endsWith(".unc")) return 0;
+        if (n.endsWith(".ssc")) return tryFmt(4) != null ? 4 : 0;
+        if (n.endsWith(".rnc")) return tryFmt(5) != null ? 5 : 0;
         int[] order = n.endsWith(".kosm") ? new int[] {3, 1, 2} : n.endsWith(".kos") ? new int[] {2, 3, 1} : n.endsWith(".nem") ? new int[] {1, 3, 2} : new int[] {1, 3, 2};
         boolean byExt = n.endsWith(".kosm") || n.endsWith(".kos") || n.endsWith(".nem");
         for (int f : order) {
@@ -335,6 +355,8 @@ public class SpriteFileActivity extends Activity {
         if (fmt == 1) return Nemesis.encode(data);
         if (fmt == 2) return Kosinski.encode(join(data, tail));
         if (fmt == 3) return Kosinski.encodeModuled(join(data, tail));
+        if (fmt == 4) return Ssc.encode(join(data, tail));
+        if (fmt == 5) return Rnc.encode(join(data, tail));
         return join(data, tail);
     }
 
@@ -564,12 +586,116 @@ public class SpriteFileActivity extends Activity {
 
     private void save() {
         if (file == null) return;
+        int sel = saveChoice;
+        if (SAVE_FMT[sel] != fmt)
+            for (int i = 0; i < SAVE_FMT.length; i++) if (SAVE_FMT[i] == fmt) { sel = i; break; }
+        final int[] pick = {sel};
+        new AlertDialog.Builder(this)
+            .setTitle("Guardar " + data.length / 32 + " baldosas como")
+            .setSingleChoiceItems(SAVE_NAMES, sel, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int which) { pick[0] = which; }
+            })
+            .setPositiveButton("Guardar", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int which) { createSaveFile(pick[0]); }
+            })
+            .setNegativeButton("Cancelar", null)
+            .show();
+    }
+
+    private void createSaveFile(int choice) {
+        if (SAVE_FMT[choice] == 3 && data.length + tail.length > 0xFFFF) {
+            Toast.makeText(this, "KosinskiM admite como máximo 65535 bytes (2047 baldosas). Elegí otro formato.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        saveChoice = choice;
+        fmt = SAVE_FMT[choice];
+        fmtBtn.setText("Formato: " + FMT[fmt]);
+        imported = true;             // desde aquí «Formato» solo cambia cómo se guarda: no vuelve a leer el archivo original
+        info();
         String base = name.replaceFirst("\\.[^.]*$", "");
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/octet-stream");
-        i.putExtra(Intent.EXTRA_TITLE, base + EXT[fmt]);
+        i.putExtra(Intent.EXTRA_TITLE, base + SAVE_EXT[choice]);
         startActivityForResult(i, REQ_SAVE);
+    }
+
+    private void pickMerge() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        Toast.makeText(this, "Elegí uno o varios archivos (mantené pulsado para marcar varios).", Toast.LENGTH_LONG).show();
+        startActivityForResult(i, REQ_MERGE);
+    }
+
+    private void mergePicked(Intent r) {
+        final java.util.List<Uri> uris = new java.util.ArrayList<Uri>();
+        if (r.getClipData() != null)
+            for (int k = 0; k < r.getClipData().getItemCount(); k++) uris.add(r.getClipData().getItemAt(k).getUri());
+        else if (r.getData() != null) uris.add(r.getData());
+        if (uris.isEmpty()) return;
+        try {
+            final java.util.List<String> names = new java.util.ArrayList<String>();
+            final java.util.List<byte[]> files = new java.util.ArrayList<byte[]>();
+            for (Uri u : uris) {
+                String n = displayName(u);
+                int at = 0;          // ordenados por nombre: 1, 2, 3…
+                while (at < names.size() && TileMerge.compareNames(names.get(at), n) <= 0) at++;
+                names.add(at, n);
+                files.add(at, readAll(u));
+            }
+            merge(names, files);
+        } catch (Exception e) {
+            Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Añade las baldosas de cada archivo (descomprimido según su formato) al final de las abiertas. */
+    private void merge(java.util.List<String> names, java.util.List<byte[]> files) {
+        byte[] all = data.clone();
+        StringBuilder rep = new StringBuilder();
+        if (all.length > 0) rep.append(range(0, all.length / 32)).append("  ").append(name).append('\n');
+        byte[] oldFile = file, oldTail = tail;
+        String oldName = name;
+        int added = 0, firstFmt = -1;
+        for (int k = 0; k < files.size(); k++) {
+            file = files.get(k);
+            name = names.get(k);
+            int f = detect();
+            byte[] d = f == 0 ? file : tryFmt(f);
+            int n = d.length / 32;
+            if (n == 0) { rep.append("Omitido (no tiene ni una baldosa): ").append(name).append('\n'); continue; }
+            if (all.length / 32 + n > 4096) { rep.append("Omitido (se pasan las 4096 baldosas): ").append(name).append('\n'); continue; }
+            rep.append(range(all.length / 32, n)).append("  ").append(name).append(" (").append(FMT[f]).append(')');
+            if (d.length % 32 != 0) rep.append(" — se descartan ").append(d.length % 32).append(" bytes sueltos");
+            rep.append('\n');
+            all = join(all, Arrays.copyOf(d, n * 32));
+            if (firstFmt < 0) firstFmt = f;
+            added++;
+        }
+        file = oldFile; name = oldName; tail = oldTail;
+        if (added > 0) {
+            if (file == null) { file = new byte[0]; name = names.get(0); fmt = firstFmt; }
+            if (tail.length > 0) { rep.append("Se descartan ").append(tail.length).append(" bytes sueltos del archivo abierto.\n"); tail = new byte[0]; }
+            data = all; dirty = true; imported = true;
+            fmtBtn.setText("Formato: " + FMT[fmt]);
+            saveBtn.setEnabled(true);
+            saveMapBtn.setEnabled(true);
+            sheet.sel = -1;
+            sheet.setData(data, data.length / 32);
+            mapView.tiles = data;
+            if (mapView.words.length > 0) mapView.rebuild();
+            setView(false);
+            info();
+            rep.append("\nTotal: ").append(data.length / 32).append(" baldosas. Tocá «Guardar» para escribirlas en un solo archivo.");
+        }
+        new AlertDialog.Builder(this).setTitle(added > 0 ? "Archivos fusionados" : "No se fusionó nada")
+                .setMessage(rep.toString()).setPositiveButton("OK", null).show();
+    }
+
+    private static String range(int from, int n) {
+        return String.format("$%03X–$%03X", from, from + n - 1);
     }
 
     /** Sin mapa cargado: uno secuencial con las baldosas de la hoja (baldosa 0, 1, 2…), de ancho = columnas de la hoja y línea de paleta actual. */

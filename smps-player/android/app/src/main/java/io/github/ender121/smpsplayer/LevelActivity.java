@@ -160,6 +160,7 @@ public class LevelActivity extends Activity {
         tools4.addView(flipVBtn, wc());
         tools4.addView(btn("Rejilla", new View.OnClickListener() { public void onClick(View v) { view.grid = !view.grid; view.invalidate(); } }), wc());
         tools4.addView(tb("Inicio", LevelView.START), wc());
+        tools4.addView(btn("Fields ▸", new View.OnClickListener() { public void onClick(View v) { startActivity(new android.content.Intent(LevelActivity.this, FieldActivity.class)); } }), wc());
         tools4.addView(btn("Datos del nivel", new View.OnClickListener() { public void onClick(View v) { infoDialog(); } }), wc());
         tools4.addView(btn("Objetos ▸", new View.OnClickListener() { public void onClick(View v) { objectsMenu(); } }), wc());
         tools4.addView(btn("Colisión ▸", new View.OnClickListener() { public void onClick(View v) { collisionMenu(); } }), wc());

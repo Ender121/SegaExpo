@@ -191,6 +191,15 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(lvl);
+        Button fld = new Button(this);
+        fld.setText("Editor de fields");
+        fld.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                pauseAudio();
+                startActivity(new Intent(MainActivity.this, FieldActivity.class));
+            }
+        });
+        root.addView(fld);
                                 Button conv = new Button(this);
         conv.setText("Convertidores");
         conv.setOnClickListener(new View.OnClickListener() {

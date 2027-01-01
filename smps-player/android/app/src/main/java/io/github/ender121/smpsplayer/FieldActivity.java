@@ -1,0 +1,326 @@
+package io.github.ender121.smpsplayer;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.DocumentsContract;
+import android.view.MotionEvent;
+import android.view.View;
+import android.widget.Button;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+
+/** Editor de fields: colisión, altura, punto de inicio y dibujo (sellos de 16×16). */
+public class FieldActivity extends Activity {
+    private static final int REQ_TREE = 1;
+    private static final int COL = 0, HEI = 1, START = 2, STAMP = 3, PICK = 4;
+    private static final String[] KIND = { "Piso", "Pared", "Agua", "Salida" };
+    private static final int[] TINT = { 0, 0x90000000, 0x802060FF, 0xA000FF40 };
+
+    private FieldData f;
+    private Uri tree;
+    private final LinkedHashMap<String, String> files = new LinkedHashMap<String, String>();   // nombre -> id de documento
+    private String dirId, name;
+    private boolean dirty, showOver = true;
+    private int mode = COL, kind = 1, level = 8, brush = 2;
+    private int[] block;
+    private MapView view;
+    private TextView info;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        setTitle("Editor de Fields");
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout r = row(root);
+        r.addView(btn("Abrir carpeta", new Runnable() { public void run() { pickTree(); } }));
+        r.addView(btn("Elegir field", new Runnable() { public void run() { chooseField(); } }));
+        r.addView(btn("Guardar", new Runnable() { public void run() { save(); } }));
+        r.addView(btn("↶", new Runnable() { public void run() {
+            if (f != null && f.undo()) { dirty = true; view.rebuild(); } } }));
+        r.addView(btn("Capa ◐", new Runnable() { public void run() { showOver = !showOver; view.invalidate(); } }));
+
+        r = row(root);
+        for (int i = 0; i < 4; i++) {
+            final int k = i;
+            r.addView(btn(KIND[i], new Runnable() { public void run() { mode = COL; kind = k; status(); view.invalidate(); } }));
+        }
+        r.addView(btn("Altura", new Runnable() { public void run() { mode = HEI; status(); view.invalidate(); } }));
+        r.addView(btn("Alt −", new Runnable() { public void run() { level = Math.max(0, level - 1); mode = HEI; status(); view.invalidate(); } }));
+        r.addView(btn("Alt +", new Runnable() { public void run() { level = Math.min(16, level + 1); mode = HEI; status(); view.invalidate(); } }));
+        r.addView(btn("Rampas", new Runnable() { public void run() {
+            if (f != null) { f.push(); f.smooth(); dirty = true; mode = HEI; status(); view.invalidate(); } } }));
+
+        r = row(root);
+        r.addView(btn("Inicio", new Runnable() { public void run() { mode = START; status(); view.invalidate(); } }));
+        r.addView(btn("Copiar bloque", new Runnable() { public void run() { mode = PICK; status(); view.invalidate(); } }));
+        r.addView(btn("Pegar bloque", new Runnable() { public void run() {
+            if (block == null) toast("Primero copiá un bloque"); else { mode = STAMP; status(); view.invalidate(); } } }));
+        r.addView(btn("Pincel", new Runnable() { public void run() { brush = brush == 6 ? 1 : brush == 1 ? 2 : brush == 2 ? 4 : 6; status(); } }));
+        r.addView(btn("Ver todo", new Runnable() { public void run() { view.fit(); } }));
+
+        info = new TextView(this);
+        info.setPadding(12, 4, 12, 4);
+        info.setText("Abrí la carpeta «field» del disassembly (o la raíz).\nUn dedo pinta; dos dedos mueven y hacen zoom.");
+        root.addView(info);
+        view = new MapView(this);
+        root.addView(view, new LinearLayout.LayoutParams(-1, 0, 1f));
+        setContentView(root);
+    }
+
+    private LinearLayout row(LinearLayout root) {
+        HorizontalScrollView s = new HorizontalScrollView(this);
+        LinearLayout l = new LinearLayout(this);
+        s.addView(l);
+        root.addView(s);
+        return l;
+    }
+
+    private Button btn(String t, final Runnable r) {
+        Button x = new Button(this);
+        x.setText(t); x.setTextSize(12); x.setAllCaps(false);
+        x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
+        return x;
+    }
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+
+    private void status() {
+        if (f == null) return;
+        String m = mode == COL ? "Colisión: " + KIND[kind] : mode == HEI ? "Altura: " + level + " px"
+            : mode == START ? "Tocá dónde empiezan los pies de Sonic" : mode == PICK ? "Tocá el bloque a copiar" : "Pegando bloque 16×16";
+        info.setText(name + (dirty ? " *" : "") + "  ·  " + m + (mode == COL || mode == HEI ? "  ·  pincel " + brush : ""));
+    }
+
+    // ---------------------------------------------------------------- archivos
+    private void pickTree() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        startActivityForResult(i, REQ_TREE);
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (req != REQ_TREE || res != RESULT_OK || data == null || data.getData() == null) return;
+        tree = data.getData();
+        f = null; name = null; block = null;
+        view.rebuild();
+        dirId = DocumentsContract.getTreeDocumentId(tree);
+        list(dirId);
+        String sub = files.get("field");
+        if (sub != null) { dirId = sub; list(dirId); }
+        chooseField();
+    }
+
+    private void list(String id) {
+        files.clear();
+        Cursor c = getContentResolver().query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id),
+            new String[] { DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME }, null, null, null);
+        if (c == null) return;
+        try { while (c.moveToNext()) files.put(c.getString(1), c.getString(0)); } finally { c.close(); }
+    }
+
+    private void chooseField() {
+        if (tree == null) { pickTree(); return; }
+        final ArrayList<String> names = new ArrayList<String>();
+        for (String s : files.keySet()) if (s.endsWith(" map.bin")) names.add(s.substring(0, s.length() - 8));
+        if (names.isEmpty()) { toast("No hay ningún «NOMBRE map.bin» en esa carpeta"); return; }
+        if (names.size() == 1 && f == null) { load(names.get(0)); return; }
+        new AlertDialog.Builder(this).setTitle("Field").setItems(names.toArray(new String[0]), new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface d, int w) { load(names.get(w)); }
+        }).show();
+    }
+
+    private byte[] read(String file) throws IOException {
+        String id = files.get(file);
+        if (id == null) return null;
+        InputStream in = getContentResolver().openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id));
+        if (in == null) throw new IOException("No se puede leer " + file);
+        try {
+            ByteArrayOutputStream o = new ByteArrayOutputStream();
+            byte[] b = new byte[8192];
+            int n;
+            while ((n = in.read(b)) > 0) o.write(b, 0, n);
+            return o.toByteArray();
+        } finally { in.close(); }
+    }
+
+    private void load(String n) {
+        try {
+            FieldData d = new FieldData();
+            byte[] art = read(n + " art.unc"), pal = read(n + " pal.bin"), map = read(n + " map.bin");
+            if (art == null || pal == null || map == null) { toast("Faltan art.unc, pal.bin o map.bin de " + n); return; }
+            d.art = art; d.setPal(pal); d.setMap(map);
+            byte[] x = read(n + " mask.bin");
+            if (x != null && x.length == 4096) d.mask = x;
+            x = read(n + " height.bin");
+            if (x != null && x.length == 4096) d.height = x;
+            x = read(n + " start.bin");
+            if (x != null) d.setStart(x);
+            f = d; name = n; dirty = false; block = null; mode = COL;
+            view.rebuild();
+            view.fit();
+            status();
+        } catch (Exception e) { toast("Error: " + e.getMessage()); }
+    }
+
+    private void write(String file, byte[] data) throws IOException {
+        String id = files.get(file);
+        Uri doc = id != null ? DocumentsContract.buildDocumentUriUsingTree(tree, id)
+            : DocumentsContract.createDocument(getContentResolver(), DocumentsContract.buildDocumentUriUsingTree(tree, dirId), "application/octet-stream", file);
+        if (doc == null) throw new IOException("No se pudo crear " + file);
+        if (id == null) files.put(file, DocumentsContract.getDocumentId(doc));
+        OutputStream o = getContentResolver().openOutputStream(doc, "wt");
+        if (o == null) throw new IOException("No se puede escribir " + file);
+        try { o.write(data); } finally { o.close(); }
+    }
+
+    /** PNG con los mismos colores que lee field/mask2bin.py, para que no pise lo guardado. */
+    private byte[] png(boolean heights) {
+        int[] col = { 0xFFFFFFFF, 0xFF000000, 0xFF0000FF, 0xFF00FF00 };
+        int[] px = new int[4096];
+        for (int i = 0; i < 4096; i++) {
+            if (heights) { int v = f.height[i] & 255; px[i] = 0xFF000000 | v << 16 | v << 8 | v; }
+            else px[i] = col[f.mask[i] & 3];
+        }
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        Bitmap.createBitmap(px, 64, 64, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, o);
+        return o.toByteArray();
+    }
+
+    private void save() {
+        if (f == null) return;
+        try {
+            write(name + " mask.bin", f.mask);
+            write(name + " height.bin", f.height);
+            write(name + " mask.png", png(false));
+            write(name + " height.png", png(true));
+            write(name + " map.bin", f.mapBytes());
+            write(name + " start.bin", f.startBytes());
+            dirty = false;
+            status();
+            toast("Guardado " + name + ". Recompilá para verlo.");
+        } catch (Exception e) { toast("Error al guardar: " + e.getMessage()); }
+    }
+
+    @Override public void onBackPressed() {
+        if (!dirty) { super.onBackPressed(); return; }
+        new AlertDialog.Builder(this).setMessage("Hay cambios sin guardar. ¿Salir igual?")
+            .setPositiveButton("Salir", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) { finish(); } })
+            .setNegativeButton("Seguir", null).show();
+    }
+
+    // ---------------------------------------------------------------- vista
+    private class MapView extends View {
+        private final int[] px = new int[FieldData.SIZE * FieldData.SIZE];
+        private Bitmap bmp;
+        private final Paint p = new Paint(), t = new Paint();
+        private final Rect dst = new Rect();
+        private float zoom = 1, ox, oy, lastX, lastY, lastD;
+        private boolean stroke, two;
+
+        MapView(Context c) { super(c); }
+
+        void rebuild() {
+            if (f == null) { bmp = null; invalidate(); return; }
+            for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) f.drawCell(px, x, y);
+            if (bmp == null) bmp = Bitmap.createBitmap(FieldData.SIZE, FieldData.SIZE, Bitmap.Config.ARGB_8888);
+            bmp.setPixels(px, 0, FieldData.SIZE, 0, 0, FieldData.SIZE, FieldData.SIZE);
+            invalidate();
+        }
+
+        void fit() {
+            zoom = Math.max(1, Math.min(getWidth(), getHeight())) / (float) FieldData.SIZE;
+            ox = oy = 0;
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            if (bmp == null) return;
+            dst.set((int) ox, (int) oy, (int) (ox + FieldData.SIZE * zoom), (int) (oy + FieldData.SIZE * zoom));
+            p.setFilterBitmap(false);
+            c.drawBitmap(bmp, null, dst, p);
+            float s = 8 * zoom;
+            if (showOver && mode != STAMP && mode != PICK) {
+                t.setTextSize(s * 0.8f);
+                for (int y = 0; y < 64; y++)
+                    for (int x = 0; x < 64; x++) {
+                        float l = ox + x * s, u = oy + y * s;
+                        if (l + s < 0 || u + s < 0 || l > getWidth() || u > getHeight()) continue;
+                        int color, v = 0;
+                        if (mode == HEI) { v = f.height[y * 64 + x] & 255; color = v == 0 ? 0 : (Math.min(220, 50 + v * 12) << 24) | 0xFF8000; }
+                        else color = TINT[f.mask[y * 64 + x] & 3];
+                        if (color == 0) continue;
+                        t.setColor(color);
+                        c.drawRect(l, u, l + s, u + s, t);
+                        if (mode == HEI && s >= 20) { t.setColor(0xFFFFFFFF); c.drawText(String.valueOf(v), l + 1, u + s * 0.8f, t); }
+                    }
+            }
+            float mx = ox + f.startX * zoom, my = oy + (f.startY + FieldData.FEET) * zoom;
+            t.setColor(0xFFFFFFFF); c.drawCircle(mx, my, 6 * zoom, t);
+            t.setColor(0xFFE00000); c.drawCircle(mx, my, 4 * zoom, t);
+        }
+
+        private void touchCell(float x, float y) {
+            int mx = (int) Math.floor((x - ox) / zoom), my = (int) Math.floor((y - oy) / zoom);
+            if (mx < 0 || my < 0 || mx >= FieldData.SIZE || my >= FieldData.SIZE) return;
+            int cx = mx / 8, cy = my / 8;
+            if (mode == PICK) { block = f.pick(cx, cy); mode = STAMP; status(); invalidate(); stroke = false; return; }
+            if (!stroke) { f.push(); stroke = true; dirty = true; status(); }
+            if (mode == COL) f.paint(f.mask, cx, cy, brush, kind);
+            else if (mode == HEI) f.paint(f.height, cx, cy, brush, level);
+            else if (mode == START) f.startAtFeet(mx, my);
+            else {
+                f.stamp(cx, cy, block);
+                for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) f.drawCell(px, (cx & ~1) + i, (cy & ~1) + j);
+                bmp.setPixels(px, 0, FieldData.SIZE, 0, 0, FieldData.SIZE, FieldData.SIZE);
+            }
+            invalidate();
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (f == null) return true;
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) { two = false; stroke = false; lastX = e.getX(); lastY = e.getY(); return true; }
+            if (e.getPointerCount() >= 2) {
+                float x = (e.getX(0) + e.getX(1)) / 2, y = (e.getY(0) + e.getY(1)) / 2;
+                float d = (float) Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1));
+                if (a == MotionEvent.ACTION_MOVE && two && lastD > 0) {
+                    float z = Math.max(0.5f, Math.min(12f, zoom * d / lastD));
+                    ox = x - (lastX - ox) * z / zoom;
+                    oy = y - (lastY - oy) * z / zoom;
+                    zoom = z;
+                    invalidate();
+                }
+                if (!two && stroke) { f.undo(); stroke = false; rebuild(); }   // era un gesto, no una pincelada
+                lastX = x; lastY = y; lastD = d;
+                two = true;
+                if (a == MotionEvent.ACTION_POINTER_UP) lastD = 0;
+                return true;
+            }
+            if (two) return true;
+            if (a == MotionEvent.ACTION_MOVE) touchCell(e.getX(), e.getY());
+            else if (a == MotionEvent.ACTION_UP && !stroke) touchCell(e.getX(), e.getY());
+            return true;
+        }
+    }
+}

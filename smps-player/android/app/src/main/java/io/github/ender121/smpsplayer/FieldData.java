@@ -330,6 +330,35 @@ final class FieldData {
         return o;
     }
 
+    /** Cuántas veces está puesto el bloque número i en el mapa. */
+    int uses(int i) {
+        int n = 0;
+        for (int y = 0; y < N; y += 2)
+            for (int x = 0; x < N; x += 2) if (Arrays.equals(pick(x, y), blocks.get(i))) n++;
+        return n;
+    }
+
+    /**
+     * Borra el bloque número i de la lista. Donde estaba puesto queda un bloque vacío (se ve el
+     * color de fondo). false si no se puede: es el propio vacío en uso, o no entra la baldosa.
+     */
+    boolean removeBlock(int i) {
+        if (uses(i) > 0) {
+            int[] empty = encode(new byte[256], new int[] { 2, 2, 2, 2 }, blocks.get(i));
+            if (empty == null || Arrays.equals(empty, blocks.get(i))) return false;
+            replaceBlock(i, empty, true);          // la posición i pasa a ser el vacío...
+            int[] b = blocks.remove(i);            // ...que queda en la lista una sola vez
+            addBlock(b);
+        } else blocks.remove(i);
+        for (int a = anims.size() - 1; a >= 0; a--) {      // animaciones que ya no usa nadie
+            Anim an = anims.get(a);
+            boolean used = false;
+            for (int[] b : blocks) used |= animOf(b) == an;
+            if (!used) anims.remove(a);
+        }
+        return true;
+    }
+
     /** Dibuja la celda (cx, cy) en px (SIZE × SIZE). */
     void drawCell(int[] px, int cx, int cy) {
         int w = map[cy * N + cx], line = (w >> 13) & 3;

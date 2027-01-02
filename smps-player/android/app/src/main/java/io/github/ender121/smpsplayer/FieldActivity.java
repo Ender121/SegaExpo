@@ -91,6 +91,9 @@ public class FieldActivity extends Activity {
             if (f == null) return;
             if (blockNo < 0) toast("Primero elegí un bloque en «Bloques»"); else editBlock(blockNo); } }));
         r.addView(btn("Nuevo bloque", new Runnable() { public void run() { if (f != null) editBlock(-1); } }));
+        r.addView(btn("Borrar bloque", new Runnable() { public void run() {
+            if (f == null) return;
+            if (blockNo < 0) toast("Primero elegí un bloque en «Bloques»"); else deleteBlock(blockNo); } }));
         r.addView(btn("Tomar del mapa", new Runnable() { public void run() { mode = PICK; status(); view.invalidate(); } }));
 
         r = row(root);
@@ -304,13 +307,32 @@ public class FieldActivity extends Activity {
                 return v;
             }
         });
-        final AlertDialog dlg = new AlertDialog.Builder(this).setTitle("Bloques (" + f.blocks.size() + ")").setView(g).create();
+        final AlertDialog dlg = new AlertDialog.Builder(this).setTitle("Bloques (" + f.blocks.size() + ") · dejá apretado para borrar").setView(g).create();
         g.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> p, View v, int i, long id) {
                 blockNo = i; mode = STAMP; dlg.dismiss(); status(); view.invalidate();
             }
         });
+        g.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            public boolean onItemLongClick(AdapterView<?> p, View v, int i, long id) {
+                dlg.dismiss(); deleteBlock(i); return true;
+            }
+        });
         dlg.show();
+    }
+
+    private void deleteBlock(final int i) {
+        int n = f.uses(i);
+        String msg = n == 0 ? "No está puesto en el mapa."
+            : "Está puesto " + n + (n == 1 ? " vez" : " veces") + " en el mapa: esos lugares quedan vacíos.";
+        new AlertDialog.Builder(this).setTitle("¿Borrar el bloque " + i + "?").setMessage(msg)
+            .setPositiveButton("Borrar", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    f.push();
+                    if (!f.removeBlock(i)) { f.undo(); toast("No se puede borrar: es el bloque vacío y está en uso, o no entran más baldosas"); return; }
+                    blockNo = -1; mode = COL; dirty = true; view.rebuild(); status();
+                }
+            }).setNegativeButton("Cancelar", null).show();
     }
 
     /** Herramientas + lienzo, dentro de un ScrollView. */

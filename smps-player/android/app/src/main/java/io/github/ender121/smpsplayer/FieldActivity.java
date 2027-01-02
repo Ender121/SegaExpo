@@ -13,6 +13,7 @@ import android.graphics.Rect;
 import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.view.MotionEvent;
 import android.view.View;
@@ -53,6 +54,8 @@ public class FieldActivity extends Activity {
     private int mode = COL, kind = 1, level = 8, brush = 2;
     private int blockNo = -1;
     private SeekBar size;
+    private boolean playing;
+    private long clock, last;
     private MapView view;
     private TextView info;
 
@@ -89,6 +92,13 @@ public class FieldActivity extends Activity {
             if (blockNo < 0) toast("Primero elegí un bloque en «Bloques»"); else editBlock(blockNo); } }));
         r.addView(btn("Nuevo bloque", new Runnable() { public void run() { if (f != null) editBlock(-1); } }));
         r.addView(btn("Tomar del mapa", new Runnable() { public void run() { mode = PICK; status(); view.invalidate(); } }));
+
+        r = row(root);
+        r.addView(btn("Animar bloque", new Runnable() { public void run() {
+            if (f == null) return;
+            if (blockNo < 0) toast("Primero elegí un bloque en «Bloques»"); else animDialog(blockNo); } }));
+        r.addView(btn("Ciclos de paleta", new Runnable() { public void run() { if (f != null) cycleList(); } }));
+        r.addView(btn("▶ / ■ Vista previa", new Runnable() { public void run() { play(!playing); } }));
         r.addView(btn("Ver todo", new Runnable() { public void run() { view.fit(); } }));
 
         info = new TextView(this);
@@ -200,6 +210,9 @@ public class FieldActivity extends Activity {
             x = read(n + " start.bin");
             if (x != null) d.setStart(x);
             d.loadBlocks(read(n + " blocks.bin"));
+            d.loadAnims(read(n + " anim.bin"));
+            d.loadCycles(read(n + " cycle.bin"));
+            play(false);
             f = d; name = n; dirty = false; blockNo = -1; mode = COL;
             view.rebuild();
             view.fit();
@@ -242,6 +255,8 @@ public class FieldActivity extends Activity {
             write(name + " start.bin", f.startBytes());
             write(name + " art.unc", f.art);
             write(name + " blocks.bin", f.blockBytes());
+            write(name + " anim.bin", f.animBytes());
+            write(name + " cycle.bin", f.cycleBytes());
             dirty = false;
             status();
             toast("Guardado " + name + ". Recompilá para verlo.");
@@ -298,14 +313,8 @@ public class FieldActivity extends Activity {
         dlg.show();
     }
 
-    /** i >= 0 edita ese bloque; -1 crea uno nuevo (parte del elegido, o vacío). */
-    private void editBlock(final int i) {
-        final int from = i >= 0 ? i : blockNo;
-        final int[] old = from >= 0 ? f.blocks.get(from).clone() : new int[] { 0xC000, 0xC000, 0xC000, 0xC000 };
-        final BlockEditor ed = new BlockEditor(this);
-        if (from >= 0) f.decode(old, ed.px, ed.line);
-        System.arraycopy(f.pal, 0, ed.pal, 0, 64);
-
+    /** Herramientas + lienzo, dentro de un ScrollView. */
+    private LinearLayout editorBox(final BlockEditor ed) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         LinearLayout r = row(box);
@@ -315,12 +324,26 @@ public class FieldActivity extends Activity {
         r.addView(btn("↔", new Runnable() { public void run() { ed.flip(true); } }));
         r.addView(btn("↕", new Runnable() { public void run() { ed.flip(false); } }));
         box.addView(ed);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        return box;
+    }
+
+    /** i >= 0 edita ese bloque; -1 crea uno nuevo (parte del elegido, o vacío). */
+    private void editBlock(final int i) {
+        if (i >= 0 && f.animOf(f.blocks.get(i)) != null) { animDialog(i); return; }
+        final int from = i >= 0 ? i : blockNo;
+        final int[] old = from >= 0 ? f.blocks.get(from).clone() : new int[] { 0xC000, 0xC000, 0xC000, 0xC000 };
+        final BlockEditor ed = new BlockEditor(this);
+        if (from >= 0) f.decode(old, ed.px, ed.line);
+        System.arraycopy(f.pal, 0, ed.pal, 0, 64);
+
+        LinearLayout box = editorBox(ed);
         final CheckBox all = new CheckBox(this);
         all.setText("Cambiar también donde está puesto en el mapa");
         all.setChecked(true);
         if (i >= 0) box.addView(all);
-        ScrollView sv = new ScrollView(this);
-        sv.addView(box);
+        ScrollView sv = (ScrollView) box.getParent();
 
         new AlertDialog.Builder(this).setTitle(i >= 0 ? "Editar bloque " + i : "Nuevo bloque").setView(sv)
             .setPositiveButton("Listo", new DialogInterface.OnClickListener() {
@@ -335,6 +358,169 @@ public class FieldActivity extends Activity {
             }).setNegativeButton("Cancelar", null).show();
     }
 
+    // ---------------------------------------------------------------- animaciones
+    private Bitmap frameBitmap(int[] block, byte[] frame) {
+        byte[] ix = FieldData.framePixels(frame);
+        int[] px = new int[256];
+        for (int i = 0; i < 256; i++) px[i] = f.color((block[(i / 16 / 8) * 2 + i % 16 / 8] >> 13) & 3, ix[i]);
+        return Bitmap.createBitmap(px, 16, 16, Bitmap.Config.ARGB_8888);
+    }
+
+    private SeekBar slider(LinearLayout box, final String label, final int min, int max, int value, final int[] out) {
+        final TextView t = new TextView(this);
+        t.setText(label + ": " + value);
+        box.addView(t);
+        SeekBar s = new SeekBar(this);
+        s.setMax(max - min);
+        s.setProgress(value - min);
+        out[0] = value;
+        s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar b, int p, boolean user) { out[0] = min + p; t.setText(label + ": " + out[0]); }
+            public void onStartTrackingTouch(SeekBar b) {}
+            public void onStopTrackingTouch(SeekBar b) {}
+        });
+        box.addView(s);
+        return s;
+    }
+
+    /** Cuadros y velocidad del bloque número i; lo vuelve animado si no lo era. */
+    private void animDialog(final int i) {
+        FieldData.Anim a = f.animOf(f.blocks.get(i));
+        if (a == null) {
+            f.push();
+            a = f.animate(i);
+            if (a == null) { f.undo(); toast("No se puede: máximo " + FieldData.MAX_ANIMS + " animaciones y " + FieldData.MAX_TILES + " baldosas"); return; }
+            dirty = true; view.rebuild(); status();
+        }
+        final FieldData.Anim an = a;
+        final int[] block = f.blocks.get(i);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(24, 8, 24, 8);
+        TextView help = new TextView(this);
+        help.setText("Tocá un cuadro para dibujarlo.");
+        box.addView(help);
+        final LinearLayout strip = row(box);
+        final Runnable refresh = new Runnable() {
+            public void run() {
+                strip.removeAllViews();
+                int side = (int) (56 * getResources().getDisplayMetrics().density);
+                for (int k = 0; k < an.frames.size(); k++) {
+                    final int n = k;
+                    ImageView v = new ImageView(FieldActivity.this);
+                    BitmapDrawable d = new BitmapDrawable(getResources(), frameBitmap(block, an.frames.get(k)));
+                    d.setFilterBitmap(false);
+                    v.setImageDrawable(d);
+                    v.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    v.setPadding(4, 4, 4, 4);
+                    final Runnable again = this;
+                    v.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { editFrame(an, block, n, again); } });
+                    strip.addView(v, new LinearLayout.LayoutParams(side, side));
+                }
+            }
+        };
+        refresh.run();
+        LinearLayout r = row(box);
+        r.addView(btn("+ Cuadro", new Runnable() { public void run() {
+            if (an.frames.size() >= FieldData.MAX_FRAMES) { toast("Máximo " + FieldData.MAX_FRAMES + " cuadros"); return; }
+            f.push(); FieldData.Anim x = f.animOf(block); x.frames.add(x.frames.get(x.frames.size() - 1)); dirty = true; refresh.run(); } }));
+        r.addView(btn("− Último", new Runnable() { public void run() {
+            if (an.frames.size() < 2) return;
+            f.push(); an.frames.remove(an.frames.size() - 1); dirty = true; refresh.run(); } }));
+        final int[] speed = { an.speed };
+        slider(box, "Cuadros de video por dibujo (menos = más rápido)", 1, 60, Math.max(1, Math.min(60, an.speed)), speed);
+        new AlertDialog.Builder(this).setTitle("Animación del bloque " + i).setView(box)
+            .setPositiveButton("Listo", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) { an.speed = speed[0]; dirty = true; mode = STAMP; status(); play(true); } })
+            .setNegativeButton("Quitar animación", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) { f.push(); f.anims.remove(an); dirty = true; view.rebuild(); status(); } })
+            .show();
+    }
+
+    private void editFrame(final FieldData.Anim an, int[] block, final int n, final Runnable done) {
+        final BlockEditor ed = new BlockEditor(this);
+        ed.lock = true;
+        System.arraycopy(FieldData.framePixels(an.frames.get(n)), 0, ed.px, 0, 256);
+        for (int k = 0; k < 4; k++) ed.line[k] = (block[k] >> 13) & 3;
+        System.arraycopy(f.pal, 0, ed.pal, 0, 64);
+        new AlertDialog.Builder(this).setTitle("Cuadro " + (n + 1)).setView((View) editorBox(ed).getParent())
+            .setPositiveButton("Listo", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    f.setFrame(an, n, ed.px);
+                    dirty = true; view.rebuild(); done.run();
+                } }).setNegativeButton("Cancelar", null).show();
+    }
+
+    // ---------------------------------------------------------------- ciclos de paleta
+    private void cycleList() {
+        final ArrayList<String> items = new ArrayList<String>();
+        for (int[] c : f.cycles) items.add("Línea " + c[1] + ", colores " + c[2] + " a " + (c[2] + c[3] - 1) + ", velocidad " + c[0]);
+        if (f.cycles.size() < FieldData.MAX_CYCLES) items.add("+ Nuevo ciclo");
+        new AlertDialog.Builder(this).setTitle("Ciclos de paleta").setItems(items.toArray(new String[0]), new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface d, int w) { cycleDialog(w < f.cycles.size() ? w : -1); }
+        }).show();
+    }
+
+    private void cycleDialog(final int i) {
+        int[] c = i >= 0 ? f.cycles.get(i) : new int[] { 8, 2, 1, 4 };
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(24, 8, 24, 8);
+        final int[] line = { 0 }, first = { 0 }, count = { 0 }, speed = { 0 };
+        final View swatch = new View(this) {
+            @Override protected void onDraw(Canvas g) {
+                Paint p = new Paint();
+                float s = getWidth() / 16f;
+                for (int k = 0; k < 16; k++) {
+                    boolean in = k >= first[0] && k < first[0] + count[0];
+                    p.setColor(f.color(line[0], k));
+                    g.drawRect(k * s, in ? 0 : s / 2, (k + 1) * s - 2, in ? s * 1.5f : s, p);
+                }
+            }
+        };
+        box.addView(swatch, new LinearLayout.LayoutParams(-1, (int) (36 * getResources().getDisplayMetrics().density)));
+        SeekBar[] bars = {
+            slider(box, "Línea", 2, 3, c[1], line), slider(box, "Primer color", 1, 14, c[2], first),
+            slider(box, "Cantidad de colores", 2, 15, c[3], count), slider(box, "Velocidad (menos = más rápido)", 1, 60, c[0], speed) };
+        final Runnable redraw = new Runnable() { public void run() { swatch.invalidate(); swatch.postDelayed(this, 150); } };
+        swatch.post(redraw);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(i >= 0 ? "Editar ciclo" : "Nuevo ciclo").setView(sv)
+            .setPositiveButton("Listo", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    f.push();
+                    int[] n = { speed[0], line[0], first[0], Math.min(count[0], 16 - first[0]) };
+                    if (i >= 0) f.cycles.set(i, n); else f.cycles.add(n);
+                    dirty = true; status(); play(true);
+                } }).setNegativeButton("Cancelar", null);
+        if (i >= 0) b.setNeutralButton("Borrar", new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface d, int w) { f.push(); f.cycles.remove(i); dirty = true; view.rebuild(); status(); } });
+        b.show().setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface d) { swatch.removeCallbacks(redraw); } });
+    }
+
+    // ---------------------------------------------------------------- vista previa
+    private final Runnable tick = new Runnable() {
+        public void run() {
+            if (!playing || f == null) return;
+            long now = SystemClock.uptimeMillis();
+            clock += (now - last) * 60 / 1000;        // en cuadros de video
+            last = now;
+            view.rebuild();
+            view.postDelayed(this, 100);
+        }
+    };
+
+    private void play(boolean on) {
+        view.removeCallbacks(tick);
+        playing = on && f != null;
+        if (playing) { clock = 0; last = SystemClock.uptimeMillis(); view.post(tick); }
+        else view.rebuild();
+    }
+
+    @Override protected void onPause() { super.onPause(); play(false); }
+
     // ---------------------------------------------------------------- vista
     private class MapView extends View {
         private final int[] px = new int[FieldData.SIZE * FieldData.SIZE];
@@ -348,7 +534,16 @@ public class FieldActivity extends Activity {
 
         void rebuild() {
             if (f == null) { bmp = null; invalidate(); return; }
+            byte[] art = f.art;
+            int[] pal = null;
+            if (playing) {                             // se dibuja con el cuadro y la paleta del momento
+                for (FieldData.Anim a : f.anims) f.art = FieldData.withFrame(f.art, a, (int) (clock / Math.max(1, a.speed) % a.frames.size()));
+                pal = f.pal.clone();
+                System.arraycopy(f.palAt(clock), 0, f.pal, 0, 64);
+            }
             for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) f.drawCell(px, x, y);
+            f.art = art;
+            if (pal != null) System.arraycopy(pal, 0, f.pal, 0, 64);
             if (bmp == null) bmp = Bitmap.createBitmap(FieldData.SIZE, FieldData.SIZE, Bitmap.Config.ARGB_8888);
             bmp.setPixels(px, 0, FieldData.SIZE, 0, 0, FieldData.SIZE, FieldData.SIZE);
             invalidate();

@@ -8,12 +8,29 @@ import java.util.Arrays;
  * Archivos: "NOMBRE art.unc", "NOMBRE map.bin", "NOMBRE pal.bin" (líneas 2 y 3),
  * "NOMBRE mask.bin" (0 piso, 1 pared, 2 agua, 3 salida), "NOMBRE height.bin" (píxeles que sube),
  * "NOMBRE start.bin" (x, y en palabras: centro de Sonic),
- * "NOMBRE blocks.bin" (bloques de 16×16 de la lista: 4 palabras cada uno).
+ * "NOMBRE blocks.bin" (bloques de 16×16 de la lista: 4 palabras cada uno),
+ * "NOMBRE anim.bin" (cantidad; por animación: velocidad, cuadros, 4 baldosas y 128 bytes por cuadro),
+ * "NOMBRE cycle.bin" (cantidad; por ciclo: velocidad, línea, primer color, cantidad de colores).
  */
 final class FieldData {
     static final int N = 64, SIZE = N * 8, FEET = 19, TILE_BASE = 0x100;
     static final int MAX_TILES = 0x400;        // de VRAM $100 al plano B en $A000
+    static final int MAX_ANIMS = 8, MAX_FRAMES = 8, MAX_CYCLES = 8;   // lo que reserva el juego en RAM
     ArrayList<int[]> blocks = new ArrayList<int[]>();
+    ArrayList<Anim> anims = new ArrayList<Anim>();
+    ArrayList<int[]> cycles = new ArrayList<int[]>();      // velocidad, línea, primero, cantidad
+
+    /** Un bloque animado: 4 baldosas propias cuyo dibujo se reemplaza cada "speed" cuadros de video. */
+    static final class Anim {
+        int speed = 16;
+        int[] tile = new int[4];
+        ArrayList<byte[]> frames = new ArrayList<byte[]>();   // 128 bytes; no se modifican en el lugar
+        Anim copy() {
+            Anim a = new Anim();
+            a.speed = speed; a.tile = tile.clone(); a.frames.addAll(frames);
+            return a;
+        }
+    }
     byte[] art = new byte[0];
     final int[] map = new int[N * N];
     final int[] pal = new int[64];             // ARGB; las líneas 0 y 1 son de Sonic y no se usan
@@ -110,7 +127,7 @@ final class FieldData {
     private int tile(byte[] t) {
         int n = art.length / 32;
         for (int i = 0; i < n; i++)
-            for (int flip = 0; flip < 4; flip++) {
+            for (int flip = 0; flip < 4 && !animated(TILE_BASE + i); flip++) {
                 int w = (TILE_BASE + i) | flip << 11;
                 boolean same = true;
                 for (int p = 0; p < 64 && same; p++) {
@@ -151,6 +168,7 @@ final class FieldData {
         ArrayList<int[]> all = new ArrayList<int[]>(blocks);
         all.add(map);
         for (int[] a : all) for (int w : a) { int t = (w & 0x7FF) - TILE_BASE; if (t >= 0 && t < n) used[t] = true; }
+        for (Anim a : anims) for (int t : a.tile) if (t - TILE_BASE < n) used[t - TILE_BASE] = true;
         int[] to = new int[n];
         int m = 0;
         for (int i = 0; i < n; i++) if (used[i]) to[i] = m++;
@@ -163,6 +181,7 @@ final class FieldData {
                 int t = (a[i] & 0x7FF) - TILE_BASE;
                 if (t >= 0 && t < n) a[i] = (a[i] & ~0x7FF) | (TILE_BASE + to[t]);
             }
+        for (Anim a : anims) for (int i = 0; i < 4; i++) a.tile[i] = TILE_BASE + to[a.tile[i] - TILE_BASE];
         undo.clear();                          // las instantáneas usan la numeración vieja
     }
 
@@ -175,6 +194,142 @@ final class FieldData {
         blocks.set(i, b.clone());
     }
 
+    // ---------------------------------------------------------------- animaciones
+    private boolean animated(int t) {
+        for (Anim a : anims) for (int x : a.tile) if (x == t) return true;
+        return false;
+    }
+
+    Anim animOf(int[] b) {
+        for (Anim a : anims) {
+            int k = 0;
+            while (k < 4 && (b[k] & 0x7FF) == a.tile[k]) k++;
+            if (k == 4) return a;
+        }
+        return null;
+    }
+
+    /**
+     * Convierte el bloque número i en animado: le da 4 baldosas propias (para no animar otras
+     * partes del mapa que compartían dibujo) y cambia el bloque en todo el mapa. null si no entra.
+     */
+    Anim animate(int i) {
+        int[] old = blocks.get(i).clone();
+        Anim a = animOf(old);
+        if (a != null) return a;
+        if (anims.size() >= MAX_ANIMS) return null;
+        if (art.length / 32 + 4 > MAX_TILES) compact();
+        old = blocks.get(i).clone();                   // compact() pudo renumerar
+        int n = art.length / 32;
+        if (n + 4 > MAX_TILES) return null;
+        byte[] px = new byte[256];
+        decode(old, px, new int[4]);
+        byte[] frame = tiles(px), grown = Arrays.copyOf(art, n * 32 + 128);
+        System.arraycopy(frame, 0, grown, n * 32, 128);
+        art = grown;
+        a = new Anim();
+        a.frames.add(frame);
+        int[] b = new int[4];
+        for (int k = 0; k < 4; k++) { a.tile[k] = TILE_BASE + n + k; b[k] = (old[k] & 0xE000) | a.tile[k]; }
+        replaceBlock(i, b, true);
+        anims.add(a);
+        return a;
+    }
+
+    /** 256 píxeles -> las 4 baldosas seguidas (128 bytes). */
+    static byte[] tiles(byte[] px) {
+        byte[] t = new byte[128];
+        for (int k = 0; k < 4; k++)
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 8; x++) {
+                    int c = px[(k / 2 * 8 + y) * 16 + k % 2 * 8 + x] & 15;
+                    t[k * 32 + y * 4 + x / 2] |= (byte) ((x & 1) == 0 ? c << 4 : c);
+                }
+        return t;
+    }
+
+    static byte[] framePixels(byte[] frame) {
+        byte[] px = new byte[256];
+        for (int k = 0; k < 4; k++)
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 8; x++) {
+                    int v = frame[k * 32 + y * 4 + x / 2] & 255;
+                    px[(k / 2 * 8 + y) * 16 + k % 2 * 8 + x] = (byte) ((x & 1) == 0 ? v >> 4 : v & 15);
+                }
+        return px;
+    }
+
+    /** Copia del arte con el cuadro dado puesto en las baldosas de la animación. */
+    static byte[] withFrame(byte[] base, Anim a, int f) {
+        byte[] o = base.clone();
+        for (int k = 0; k < 4; k++) System.arraycopy(a.frames.get(f), k * 32, o, (a.tile[k] - TILE_BASE) * 32, 32);
+        return o;
+    }
+
+    void setFrame(Anim a, int f, byte[] px) {
+        a.frames.set(f, tiles(px));
+        if (f == 0) art = withFrame(art, a, 0);
+    }
+
+    private static void put(java.io.ByteArrayOutputStream o, int w) { o.write(w >> 8); o.write(w); }
+
+    byte[] animBytes() {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        put(o, anims.size());
+        for (Anim a : anims) {
+            put(o, a.speed); put(o, a.frames.size());
+            for (int t : a.tile) put(o, t);
+            for (byte[] f : a.frames) o.write(f, 0, 128);
+        }
+        return o.toByteArray();
+    }
+
+    void loadAnims(byte[] b) {
+        anims.clear();
+        if (b == null || b.length < 2) return;
+        int at = 2;
+        for (int n = word(b, 0); n > 0 && at + 12 <= b.length; n--) {
+            Anim a = new Anim();
+            a.speed = word(b, at);
+            int frames = word(b, at + 2);
+            boolean ok = true;
+            for (int k = 0; k < 4; k++) {
+                a.tile[k] = word(b, at + 4 + k * 2);
+                ok &= a.tile[k] >= TILE_BASE && (a.tile[k] - TILE_BASE) * 32 + 32 <= art.length;
+            }
+            at += 12;
+            for (int f = 0; f < frames && at + 128 <= b.length; f++, at += 128) a.frames.add(Arrays.copyOfRange(b, at, at + 128));
+            if (ok && !a.frames.isEmpty()) anims.add(a);
+        }
+    }
+
+    byte[] cycleBytes() {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        put(o, cycles.size());
+        for (int[] c : cycles) for (int v : c) put(o, v);
+        return o.toByteArray();
+    }
+
+    void loadCycles(byte[] b) {
+        cycles.clear();
+        if (b == null || b.length < 2) return;
+        for (int i = 0, at = 2; i < word(b, 0) && at + 8 <= b.length; i++, at += 8)
+            cycles.add(new int[] { Math.max(1, word(b, at)), word(b, at + 2), word(b, at + 4), word(b, at + 6) });
+    }
+
+    /** Paleta tal como la deja el juego después de t cuadros de video. */
+    int[] palAt(long t) {
+        int[] o = pal.clone();
+        for (int[] c : cycles) {
+            int base = c[1] * 16 + c[2], n = c[3];
+            if (n < 2 || base < 0 || base + n > 64) continue;
+            int step = (int) (t / Math.max(1, c[0]) % n);
+            int[] from = Arrays.copyOfRange(o, base, base + n);
+            for (int k = 0; k < n; k++) o[base + k] = from[(k - step + n) % n];
+        }
+        return o;
+    }
+
     /** Dibuja la celda (cx, cy) en px (SIZE × SIZE). */
     void drawCell(int[] px, int cx, int cy) {
         int w = map[cy * N + cx], line = (w >> 13) & 3;
@@ -185,7 +340,11 @@ final class FieldData {
     void push() {
         ArrayList<int[]> list = new ArrayList<int[]>();
         for (int[] b : blocks) list.add(b.clone());
-        undo.add(new Object[] { mask.clone(), height.clone(), map.clone(), new int[] { startX, startY }, art, list });   // art no se modifica en el lugar
+        ArrayList<Anim> an = new ArrayList<Anim>();
+        for (Anim a : anims) an.add(a.copy());
+        ArrayList<int[]> cy = new ArrayList<int[]>();
+        for (int[] c : cycles) cy.add(c.clone());
+        undo.add(new Object[] { mask.clone(), height.clone(), map.clone(), new int[] { startX, startY }, art, list, an, cy });   // art no se modifica en el lugar
         if (undo.size() > 40) undo.remove(0);
     }
 
@@ -200,6 +359,10 @@ final class FieldData {
         art = (byte[]) u[4];
         @SuppressWarnings("unchecked") ArrayList<int[]> list = (ArrayList<int[]>) u[5];
         blocks = list;
+        @SuppressWarnings("unchecked") ArrayList<Anim> an = (ArrayList<Anim>) u[6];
+        anims = an;
+        @SuppressWarnings("unchecked") ArrayList<int[]> cy = (ArrayList<int[]>) u[7];
+        cycles = cy;
         return true;
     }
 

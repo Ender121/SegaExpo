@@ -1,0 +1,125 @@
+name: smps-player
+
+on:
+  push:
+    branches: [main, master]
+    paths: ['smps-player/**', '.github/workflows/smps-player.yml']
+    tags: ['smps-player-v*']
+  pull_request:
+    paths: ['smps-player/**', '.github/workflows/smps-player.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # necesario para adjuntar binarios al crear un release
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64,  os: ubuntu-latest }
+          - { name: macos-arm64,   os: macos-latest }
+          - { name: windows-x64,   os: windows-latest }
+    defaults:
+      run:
+        shell: ${{ matrix.os == 'windows-latest' && 'msys2 {0}' || 'bash' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependencias (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libsdl2-dev
+
+      - name: Dependencias (macOS)
+        if: runner.os == 'macOS'
+        run: brew install cmake ninja sdl2
+
+      - name: Dependencias (Windows, MSYS2 UCRT64)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-SDL2
+            mingw-w64-ucrt-x86_64-python
+            zip
+
+      - name: PicoDrive (modo --pico; licencia propia, uso no comercial; no se incluye en el repo)
+        if: runner.os != 'Windows'
+        run: |
+          git init picodrive && cd picodrive
+          git remote add origin https://github.com/notaz/picodrive.git
+          git fetch --depth 1 origin 26ecb2b6358fefba24e3d68b9eb2efba7f10d5ee
+          git checkout FETCH_HEAD
+          git submodule update --init --recursive --depth 1
+          echo "PICODRIVE_DIR=$PWD" >> "$GITHUB_ENV"
+
+      - name: Configurar
+        run: cmake -S smps-player -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ${PICODRIVE_DIR:+-DPICODRIVE_DIR=$PICODRIVE_DIR}
+
+      - name: Compilar
+        run: cmake --build build
+
+      - name: Pruebas (render a WAV, falla si sale silencio)
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Prueba de humo con cancion generada
+        run: |
+          python3 smps-player/tests/make_beep.py build/beep.bin || python smps-player/tests/make_beep.py build/beep.bin
+          ./build/smps-player build/beep.bin --wav build/beep.wav --seconds 3 --assert-sound
+
+      - name: Empaquetar
+        run: |
+          mkdir -p dist/smps-player-${{ matrix.name }}
+          cp build/smps-player* dist/smps-player-${{ matrix.name }}/ || true
+          cp build/pico/libsmpspico.* dist/smps-player-${{ matrix.name }}/ 2>/dev/null || true
+          [ -n "$PICODRIVE_DIR" ] && cp "$PICODRIVE_DIR/COPYING" dist/smps-player-${{ matrix.name }}/LICENSE-picodrive || true
+          rm -f dist/smps-player-${{ matrix.name }}/*.a dist/smps-player-${{ matrix.name }}/*.ninja*
+          cp smps-player/README.md smps-player/COPYING dist/smps-player-${{ matrix.name }}/
+          cp smps-player/third_party/nuked-opn2/LICENSE dist/smps-player-${{ matrix.name }}/LICENSE-nuked-opn2
+          cp smps-player/third_party/nuked-psg/LICENSE dist/smps-player-${{ matrix.name }}/LICENSE-nuked-psg
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp "$(cygpath -u "$MINGW_PREFIX")/bin/SDL2.dll" dist/smps-player-${{ matrix.name }}/
+          fi
+
+      - name: Comprimir
+        run: |
+          cd dist
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            zip -r smps-player-${{ matrix.name }}.zip smps-player-${{ matrix.name }}
+          else
+            tar czf smps-player-${{ matrix.name }}.tar.gz smps-player-${{ matrix.name }}
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smps-player-${{ matrix.name }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Publicar release
+    if: startsWith(github.ref, 'refs/tags/smps-player-v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          generate_release_notes: true

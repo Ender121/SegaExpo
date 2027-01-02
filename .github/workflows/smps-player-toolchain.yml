@@ -1,0 +1,95 @@
+name: smps-player-toolchain
+
+# Compila m68k-elf-gcc (binutils + gcc, solo C) para Android armv7 (Canadian cross con el NDK).
+# Es manual: Actions -> smps-player-toolchain -> Run workflow. Deja m68k-elf-android-armv7.tar.xz como artefacto.
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/smps-player-toolchain.yml']
+
+jobs:
+  toolchain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      BINUTILS: 2.42
+      GCC: 13.2.0
+      TARGET: m68k-elf
+      HOSTTRIPLE: armv7a-linux-androideabi
+      API: 24
+    steps:
+      - name: Dependencias
+        run: sudo apt-get update && sudo apt-get install -y build-essential texinfo flex bison libgmp-dev libmpfr-dev libmpc-dev wget xz-utils zip cmake git default-jdk-headless
+      - name: NDK
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "ndk;26.3.11579264"
+      - name: Fuentes
+        run: |
+          mkdir -p ~/w && cd ~/w
+          wget -q --tries=5 --retry-connrefused --waitretry=5 https://ftp.gnu.org/gnu/binutils/binutils-$BINUTILS.tar.xz
+          wget -q --tries=5 --retry-connrefused --waitretry=5 https://ftp.gnu.org/gnu/gcc/gcc-$GCC/gcc-$GCC.tar.xz
+          tar xf binutils-$BINUTILS.tar.xz; tar xf gcc-$GCC.tar.xz
+          cd gcc-$GCC && ./contrib/download_prerequisites
+      - name: 1) Toolchain nativa (x86_64 -> m68k-elf) para poder cruzar
+        run: |
+          cd ~/w && mkdir -p nb ng && P=$HOME/native
+          cd nb && ../binutils-$BINUTILS/configure --target=$TARGET --prefix=$P --disable-nls --disable-werror && make -j$(nproc) && make install
+          export PATH=$P/bin:$PATH
+          cd ../ng && ../gcc-$GCC/configure --target=$TARGET --prefix=$P --disable-nls --enable-languages=c --without-headers --disable-threads --disable-shared --disable-libssp --disable-libgomp --disable-libquadmath --disable-libatomic --disable-multilib --with-cpu=68000 --with-newlib && make -j$(nproc) all-gcc all-target-libgcc && make install-gcc install-target-libgcc
+      - name: 2) Cruzado a Android armv7
+        run: |
+          set -eu
+          NDK=$ANDROID_HOME/ndk/26.3.11579264
+          TC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
+          export PATH=$HOME/native/bin:$TC:$PATH
+          export CC=$TC/${HOSTTRIPLE}${API}-clang CXX=$TC/${HOSTTRIPLE}${API}-clang++ AR=$TC/llvm-ar RANLIB=$TC/llvm-ranlib STRIP=$TC/llvm-strip
+          export CC_FOR_BUILD=gcc CXX_FOR_BUILD=g++
+          export CFLAGS='-O2 -fPIE' CXXFLAGS='-O2 -fPIE' LDFLAGS='-pie -static-libstdc++'
+          OUT=$HOME/out/m68k-elf; mkdir -p $OUT/lib/gcc
+          cd ~/w && mkdir -p ab ag
+          cd ab
+          ../binutils-$BINUTILS/configure --host=arm-linux-androideabi --build=x86_64-linux-gnu --target=$TARGET --prefix=$OUT --disable-nls --disable-werror --disable-gprofng --disable-plugins --disable-gdb --disable-sim
+          make -j$(nproc)
+          make install
+          cd ../ag
+          ../gcc-$GCC/configure --host=arm-linux-androideabi --build=x86_64-linux-gnu --target=$TARGET --prefix=$OUT --disable-nls --enable-languages=c --without-headers --disable-threads --disable-shared --disable-libssp --disable-libgomp --disable-libquadmath --disable-libatomic --disable-multilib --disable-bootstrap --with-newlib --disable-plugin --disable-lto
+          make -j$(nproc) all-gcc
+          make install-gcc
+          cp -r $HOME/native/lib/gcc/$TARGET $OUT/lib/gcc/
+          for f in $(find $OUT -type f -perm -u+x); do file $f | grep -q 'ELF 32-bit' && $STRIP $f || true; done
+          ls -R $OUT | head -40
+      - name: 3) SGDK (libmd.a con la toolchain nativa)
+        run: |
+          set -eu
+          export PATH=$HOME/native/bin:$PATH
+          cd ~/w && git clone --depth 1 https://github.com/Stephane-D/SGDK.git sgdk
+          mkdir -p tb/sj tb/bt tb/bin
+          (cd tb/sj && cmake ~/w/sgdk/tools/sjasm >/dev/null && make -j$(nproc)) && cp tb/sj/sjasm tb/bin/
+          (cd tb/bt && cmake ~/w/sgdk/tools/bintos >/dev/null && make -j$(nproc)) && cp tb/bt/bintos tb/bin/
+          export PATH=$HOME/w/tb/bin:$PATH
+          cd sgdk
+          sed -i 's/ -flto=auto//; s/ -flto//; s/ -ffat-lto-objects//; s/ -fuse-linker-plugin//' makelib.gen
+          make -f makelib.gen -j$(nproc) PREFIX=m68k-elf- TOOLCHAIN_DIR=$HOME/native/bin release
+          ls -l lib/libmd.a
+          # paquete SGDK minimo para compilar en el telefono
+          D=$HOME/out/sgdk; mkdir -p $D/lib $D/src/boot
+          cp -r inc md.ld license.txt $D/ || cp -r inc md.ld $D/
+          cp lib/libmd.a $D/lib/
+          cp src/boot/sega.s src/boot/rom_header.c $D/src/boot/
+          cp -r sample/basics/hello-world $D/ejemplo-hola
+          rm -rf $D/ejemplo-hola/out
+      - name: Empaquetar
+        run: |
+          set -eu; cd ~/out
+          find . -name '*.la' -delete; rm -rf m68k-elf/share/man m68k-elf/share/info
+          file m68k-elf/bin/m68k-elf-ld m68k-elf/libexec/gcc/m68k-elf/*/cc1 || true
+          for f in m68k-elf/bin/m68k-elf-gcc m68k-elf/libexec/gcc/m68k-elf/*/cc1 m68k-elf/bin/m68k-elf-ld; do echo "== $f"; $ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf -d $f | grep -E 'NEEDED|FLAGS'; done
+          rm -f m68k-sgdk-android-armv7.zip
+          zip -qr -9 m68k-sgdk-android-armv7.zip m68k-elf sgdk && ls -lh m68k-sgdk-android-armv7.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: m68k-sgdk-android-armv7
+          path: ~/out/m68k-sgdk-android-armv7.zip
+          compression-level: 0

@@ -4,16 +4,25 @@ import java.util.ArrayList;
 import java.util.Arrays;
 
 /**
- * Un "field" (mundo visto desde arriba) de 64×64 celdas de 8 px. Sin clases de Android.
+ * Un "field" (mundo visto desde arriba) de w×h celdas de 8 px. Sin clases de Android.
  * Archivos: "NOMBRE art.unc", "NOMBRE map.bin", "NOMBRE pal.bin" (líneas 2 y 3),
- * "NOMBRE mask.bin" (0 piso, 1 pared, 2 agua, 3 salida), "NOMBRE height.bin" (píxeles que sube),
+ * "NOMBRE mask.bin" (0 piso, 1 pared, 2 agua, 3-10 salidas 1-8), "NOMBRE height.bin" (píxeles que sube),
  * "NOMBRE start.bin" (x, y en palabras: centro de Sonic),
  * "NOMBRE blocks.bin" (bloques de 16×16 de la lista: 4 palabras cada uno),
  * "NOMBRE anim.bin" (cantidad; por animación: velocidad, cuadros, 4 baldosas y 128 bytes por cuadro),
- * "NOMBRE cycle.bin" (cantidad; por ciclo: velocidad, línea, primer color, cantidad de colores).
+ * "NOMBRE cycle.bin" (cantidad; por ciclo: velocidad, línea, primer color, cantidad de colores),
+ * "NOMBRE size.bin" (ancho y alto en celdas; sin él, 64×64),
+ * "NOMBRE exits.bin" (8 palabras: zona*256 + acto de cada salida),
+ * "NOMBRE pack.bin": lo único del mapa que lee el juego. Palabras: ancho, alto, x, y del inicio,
+ * 8 salidas, cantidad de bloques; luego 16 bytes por bloque (4 palabras, 4 bytes de colisión,
+ * 4 de altura) y el mapa en bloques de 16×16 (una palabra: número de bloque).
  */
 final class FieldData {
-    static final int N = 64, SIZE = N * 8, FEET = 19, TILE_BASE = 0x100;
+    static final int FEET = 19, TILE_BASE = 0x100;
+    static final int MAX_CELLS = 256, MAX_PACK = 100000;     // lo que entra libre en la ROM
+    static final int EXITS = 8, EXIT = 3;                    // máscara 3..10 = salida 1..8
+    int w = 64, h = 64;                                      // celdas
+    final int[] exits = new int[EXITS];                      // zona*256 + acto
     static final int MAX_TILES = 0x400;        // de VRAM $100 al plano B en $A000
     static final int MAX_ANIMS = 8, MAX_FRAMES = 8, MAX_CYCLES = 8;   // lo que reserva el juego en RAM
     ArrayList<int[]> blocks = new ArrayList<int[]>();
@@ -32,9 +41,9 @@ final class FieldData {
         }
     }
     byte[] art = new byte[0];
-    final int[] map = new int[N * N];
+    int[] map = new int[64 * 64];
     final int[] pal = new int[64];             // ARGB; las líneas 0 y 1 son de Sonic y no se usan
-    byte[] mask = new byte[N * N], height = new byte[N * N];
+    byte[] mask = new byte[64 * 64], height = new byte[64 * 64];
     int startX = 128, startY = 250;
     private final ArrayList<Object[]> undo = new ArrayList<Object[]>();
 
@@ -49,12 +58,12 @@ final class FieldData {
     }
 
     void setMap(byte[] b) {
-        for (int i = 0; i < N * N; i++) map[i] = i * 2 + 1 < b.length ? word(b, i * 2) : 0;
+        for (int i = 0; i < w * h; i++) map[i] = i * 2 + 1 < b.length ? word(b, i * 2) : 0;
     }
 
     byte[] mapBytes() {
-        byte[] b = new byte[N * N * 2];
-        for (int i = 0; i < N * N; i++) { b[i * 2] = (byte) (map[i] >> 8); b[i * 2 + 1] = (byte) map[i]; }
+        byte[] b = new byte[w * h * 2];
+        for (int i = 0; i < w * h; i++) { b[i * 2] = (byte) (map[i] >> 8); b[i * 2 + 1] = (byte) map[i]; }
         return b;
     }
 
@@ -64,8 +73,8 @@ final class FieldData {
 
     /** Pone los pies de Sonic en el píxel (x, y) del mapa. */
     void startAtFeet(int x, int y) {
-        startX = Math.max(0, Math.min(SIZE - 1, x));
-        startY = Math.max(0, Math.min(SIZE - 1, y - FEET));
+        startX = Math.max(0, Math.min(w * 8 - 1, x));
+        startY = Math.max(0, Math.min(h * 8 - 1, y - FEET));
     }
 
     /** Color 0-15 del píxel (x, y) de una palabra de mapa, ya con los volteos. */
@@ -99,8 +108,12 @@ final class FieldData {
         if (saved != null)
             for (int i = 0; i + 7 < saved.length; i += 8)
                 addBlock(new int[] { word(saved, i), word(saved, i + 2), word(saved, i + 4), word(saved, i + 6) });
-        for (int y = 0; y < N; y += 2)
-            for (int x = 0; x < N; x += 2) addBlock(pick(x, y));
+        java.util.HashSet<Long> seen = new java.util.HashSet<Long>();
+        for (int y = 0; y < h; y += 2)
+            for (int x = 0; x < w; x += 2) {
+                int[] b = pick(x, y);
+                if (seen.add((long) b[0] << 48 | (long) b[1] << 32 | (long) b[2] << 16 | b[3])) addBlock(b);
+            }
     }
 
     byte[] blockBytes() {
@@ -189,8 +202,8 @@ final class FieldData {
     void replaceBlock(int i, int[] b, boolean inMap) {
         int[] old = blocks.get(i).clone();
         if (inMap)
-            for (int y = 0; y < N; y += 2)
-                for (int x = 0; x < N; x += 2) if (Arrays.equals(pick(x, y), old)) stamp(x, y, b);
+            for (int y = 0; y < h; y += 2)
+                for (int x = 0; x < w; x += 2) if (is(x, y, old)) stamp(x, y, b);
         blocks.set(i, b.clone());
     }
 
@@ -330,11 +343,88 @@ final class FieldData {
         return o;
     }
 
+    // ---------------------------------------------------------------- tamaño y archivo del juego
+    private static int side(int v) { return Math.max(64, Math.min(MAX_CELLS, v)) & ~1; }
+
+    /** Fija el tamaño antes de cargar los archivos. */
+    void setSize(byte[] b) {
+        if (b != null && b.length >= 4) { w = side(word(b, 0)); h = side(word(b, 2)); }
+        else { w = 64; h = 64; }
+        map = new int[w * h];
+        mask = new byte[w * h];
+        height = new byte[w * h];
+    }
+
+    byte[] sizeBytes() { return new byte[] { (byte) (w >> 8), (byte) w, (byte) (h >> 8), (byte) h }; }
+
+    byte[] exitBytes() {
+        byte[] o = new byte[EXITS * 2];
+        for (int i = 0; i < EXITS; i++) { o[i * 2] = (byte) (exits[i] >> 8); o[i * 2 + 1] = (byte) exits[i]; }
+        return o;
+    }
+
+    void loadExits(byte[] b) {
+        for (int i = 0; i < EXITS; i++) exits[i] = b != null && i * 2 + 1 < b.length ? word(b, i * 2) : 0;
+    }
+
+    /** Agranda o recorta conservando la esquina superior izquierda; lo nuevo es pared vacía. */
+    boolean resize(int nw, int nh) {
+        nw = side(nw); nh = side(nh);
+        int[] empty = encode(new byte[256], new int[] { 2, 2, 2, 2 }, new int[4]);
+        if (empty == null) return false;
+        addBlock(empty);
+        int[] m = new int[nw * nh];
+        byte[] k = new byte[nw * nh], z = new byte[nw * nh];
+        for (int y = 0; y < nh; y++)
+            for (int x = 0; x < nw; x++) {
+                boolean old = x < w && y < h;
+                m[y * nw + x] = old ? map[y * w + x] : empty[(y & 1) * 2 + (x & 1)];
+                k[y * nw + x] = old ? mask[y * w + x] : 1;
+                z[y * nw + x] = old ? height[y * w + x] : 0;
+            }
+        w = nw; h = nh; map = m; mask = k; height = z;
+        startX = Math.min(startX, w * 8 - 1);
+        startY = Math.min(startY, h * 8 - 1);
+        return true;
+    }
+
+    /** El archivo que lee el juego: cada bloque de 16×16 distinto (dibujo + colisión) una sola vez. */
+    byte[] pack() {
+        java.util.HashMap<String, Integer> seen = new java.util.HashMap<String, Integer>();
+        java.io.ByteArrayOutputStream defs = new java.io.ByteArrayOutputStream(), grid = new java.io.ByteArrayOutputStream();
+        char[] key = new char[12];
+        for (int y = 0; y < h; y += 2)
+            for (int x = 0; x < w; x += 2) {
+                for (int q = 0; q < 4; q++) {
+                    int at = (y + q / 2) * w + x + q % 2;
+                    key[q] = (char) map[at];
+                    key[4 + q] = (char) (mask[at] & 255);
+                    key[8 + q] = (char) (height[at] & 255);
+                }
+                String k = new String(key);
+                Integer n = seen.get(k);
+                if (n == null) {
+                    n = seen.size();
+                    seen.put(k, n);
+                    for (int q = 0; q < 4; q++) put(defs, key[q]);
+                    for (int q = 4; q < 12; q++) defs.write(key[q]);
+                }
+                put(grid, n);
+            }
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        put(o, w); put(o, h); put(o, startX); put(o, startY);
+        for (int e : exits) put(o, e);
+        put(o, seen.size());
+        o.write(defs.toByteArray(), 0, defs.size());
+        o.write(grid.toByteArray(), 0, grid.size());
+        return o.toByteArray();
+    }
+
     /** Cuántas veces está puesto el bloque número i en el mapa. */
     int uses(int i) {
         int n = 0;
-        for (int y = 0; y < N; y += 2)
-            for (int x = 0; x < N; x += 2) if (Arrays.equals(pick(x, y), blocks.get(i))) n++;
+        for (int y = 0; y < h; y += 2)
+            for (int x = 0; x < w; x += 2) if (is(x, y, blocks.get(i))) n++;
         return n;
     }
 
@@ -359,11 +449,11 @@ final class FieldData {
         return true;
     }
 
-    /** Dibuja la celda (cx, cy) en px (SIZE × SIZE). */
-    void drawCell(int[] px, int cx, int cy) {
-        int w = map[cy * N + cx], line = (w >> 13) & 3;
+    /** Dibuja la celda (cx, cy) en px, a partir de "at" y con "stride" píxeles por renglón. */
+    void drawCell(int[] px, int at, int stride, int cx, int cy) {
+        int v = map[cy * w + cx], line = (v >> 13) & 3;
         for (int y = 0; y < 8; y++)
-            for (int x = 0; x < 8; x++) px[(cy * 8 + y) * SIZE + cx * 8 + x] = color(line, pixel(w, x, y));
+            for (int x = 0; x < 8; x++) px[at + y * stride + x] = color(line, pixel(v, x, y));
     }
 
     void push() {
@@ -373,8 +463,8 @@ final class FieldData {
         for (Anim a : anims) an.add(a.copy());
         ArrayList<int[]> cy = new ArrayList<int[]>();
         for (int[] c : cycles) cy.add(c.clone());
-        undo.add(new Object[] { mask.clone(), height.clone(), map.clone(), new int[] { startX, startY }, art, list, an, cy });   // art no se modifica en el lugar
-        if (undo.size() > 40) undo.remove(0);
+        undo.add(new Object[] { mask.clone(), height.clone(), map.clone(), new int[] { startX, startY, w, h }, art, list, an, cy, exits.clone() });   // art no se modifica en el lugar
+        if (undo.size() > 20) undo.remove(0);
     }
 
     boolean undo() {
@@ -382,7 +472,10 @@ final class FieldData {
         Object[] u = undo.remove(undo.size() - 1);
         mask = (byte[]) u[0];
         height = (byte[]) u[1];
-        System.arraycopy((int[]) u[2], 0, map, 0, N * N);
+        map = (int[]) u[2];
+        w = ((int[]) u[3])[2];
+        h = ((int[]) u[3])[3];
+        System.arraycopy((int[]) u[8], 0, exits, 0, EXITS);
         startX = ((int[]) u[3])[0];
         startY = ((int[]) u[3])[1];
         art = (byte[]) u[4];
@@ -399,31 +492,36 @@ final class FieldData {
     void paint(byte[] layer, int cx, int cy, int s, int value) {
         for (int y = cy - s / 2; y < cy - s / 2 + s; y++)
             for (int x = cx - s / 2; x < cx - s / 2 + s; x++)
-                if (x >= 0 && y >= 0 && x < N && y < N) layer[y * N + x] = (byte) value;
+                if (x >= 0 && y >= 0 && x < w && y < h) layer[y * w + x] = (byte) value;
     }
 
     /** Sello: bloque de 16×16 px (2×2 celdas). */
     int[] pick(int cx, int cy) {
         cx &= ~1; cy &= ~1;
-        return new int[] { map[cy * N + cx], map[cy * N + cx + 1], map[(cy + 1) * N + cx], map[(cy + 1) * N + cx + 1] };
+        return new int[] { map[cy * w + cx], map[cy * w + cx + 1], map[(cy + 1) * w + cx], map[(cy + 1) * w + cx + 1] };
+    }
+
+    private boolean is(int x, int y, int[] b) {
+        int a = y * w + x;
+        return map[a] == b[0] && map[a + 1] == b[1] && map[a + w] == b[2] && map[a + w + 1] == b[3];
     }
 
     void stamp(int cx, int cy, int[] b) {
         cx &= ~1; cy &= ~1;
-        map[cy * N + cx] = b[0]; map[cy * N + cx + 1] = b[1];
-        map[(cy + 1) * N + cx] = b[2]; map[(cy + 1) * N + cx + 1] = b[3];
+        map[cy * w + cx] = b[0]; map[cy * w + cx + 1] = b[1];
+        map[(cy + 1) * w + cx] = b[2]; map[(cy + 1) * w + cx + 1] = b[3];
     }
 
     /** Promedio 3×3 de las alturas: convierte los escalones en rampas cortas. */
     void smooth() {
-        byte[] o = Arrays.copyOf(height, N * N);
-        for (int y = 0; y < N; y++)
-            for (int x = 0; x < N; x++) {
+        byte[] o = height.clone();
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
                 int s = 0;
                 for (int j = -1; j <= 1; j++)
                     for (int i = -1; i <= 1; i++)
-                        s += o[Math.max(0, Math.min(N - 1, y + j)) * N + Math.max(0, Math.min(N - 1, x + i))] & 255;
-                height[y * N + x] = (byte) ((s + 4) / 9);
+                        s += o[Math.max(0, Math.min(h - 1, y + j)) * w + Math.max(0, Math.min(w - 1, x + i))] & 255;
+                height[y * w + x] = (byte) ((s + 4) / 9);
             }
     }
 }

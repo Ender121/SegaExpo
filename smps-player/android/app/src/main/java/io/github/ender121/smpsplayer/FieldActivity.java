@@ -39,12 +39,15 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 
-/** Editor de fields: colisión, altura, punto de inicio y dibujo con bloques de 16×16. */
+/** Editor de fields: tamaño, colisión, salidas, altura, punto de inicio y dibujo con bloques de 16×16. */
 public class FieldActivity extends Activity {
     private static final int REQ_TREE = 1;
     private static final int COL = 0, HEI = 1, START = 2, STAMP = 3, PICK = 4, MAXBRUSH = 16;
-    private static final String[] KIND = { "Piso", "Pared", "Agua", "Salida" };
-    private static final int[] TINT = { 0, 0x90000000, 0x802060FF, 0xA000FF40 };
+    private static final String[] KIND = { "Piso", "Pared", "Agua" };
+    private static final int[] TINT = { 0, 0x90000000, 0x802060FF,     // después, las 8 salidas
+        0xB000FF40, 0xB0FF2020, 0xB0FFE000, 0xB0FF00FF, 0xB000FFFF, 0xB0FF8000, 0xB08040FF, 0xB0FFFFFF };
+    private static final String[] ZONES = { "Green Hill", "Labyrinth", "Marble / Marina", "Star Light", "Spring Yard", "Scrap Brain" };
+    private static final int[][] SIZES = { { 512, 512 }, { 1024, 1024 }, { 2048, 2048 }, { 2048, 512 }, { 512, 2048 } };
 
     private FieldData f;
     private Uri tree;
@@ -74,10 +77,11 @@ public class FieldActivity extends Activity {
         r.addView(btn("Capa ◐", new Runnable() { public void run() { showOver = !showOver; view.invalidate(); } }));
 
         r = row(root);
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 3; i++) {
             final int k = i;
             r.addView(btn(KIND[i], new Runnable() { public void run() { mode = COL; kind = k; status(); view.invalidate(); } }));
         }
+        r.addView(btn("Salidas", new Runnable() { public void run() { exitList(); } }));
         r.addView(btn("Altura", new Runnable() { public void run() { mode = HEI; status(); view.invalidate(); } }));
         r.addView(btn("Alt −", new Runnable() { public void run() { level = Math.max(0, level - 1); mode = HEI; status(); view.invalidate(); } }));
         r.addView(btn("Alt +", new Runnable() { public void run() { level = Math.min(16, level + 1); mode = HEI; status(); view.invalidate(); } }));
@@ -103,6 +107,7 @@ public class FieldActivity extends Activity {
         r.addView(btn("Ciclos de paleta", new Runnable() { public void run() { if (f != null) cycleList(); } }));
         r.addView(btn("▶ / ■ Vista previa", new Runnable() { public void run() { play(!playing); } }));
         r.addView(btn("Ver todo", new Runnable() { public void run() { view.fit(); } }));
+        r.addView(btn("Tamaño", new Runnable() { public void run() { sizeDialog(); } }));
 
         info = new TextView(this);
         info.setPadding(12, 4, 12, 4);
@@ -141,7 +146,8 @@ public class FieldActivity extends Activity {
 
     private void status() {
         if (f == null) return;
-        String m = mode == COL ? "Colisión: " + KIND[kind] : mode == HEI ? "Altura: " + level + " px"
+        String m = mode == COL ? (kind < FieldData.EXIT ? "Colisión: " + KIND[kind]
+                : "Salida " + (kind - 2) + " → " + destination(f.exits[kind - FieldData.EXIT])) : mode == HEI ? "Altura: " + level + " px"
             : mode == START ? "Tocá dónde empiezan los pies de Sonic" : mode == PICK ? "Tocá un bloque del mapa" : "Bloque " + blockNo;
         int side = mode == STAMP ? (brush + 1) / 2 : brush;
         info.setText(name + (dirty ? " *" : "") + "  ·  " + m
@@ -203,13 +209,15 @@ public class FieldActivity extends Activity {
     private void load(String n) {
         try {
             FieldData d = new FieldData();
+            d.setSize(read(n + " size.bin"));
             byte[] art = read(n + " art.unc"), pal = read(n + " pal.bin"), map = read(n + " map.bin");
             if (art == null || pal == null || map == null) { toast("Faltan art.unc, pal.bin o map.bin de " + n); return; }
             d.art = art; d.setPal(pal); d.setMap(map);
             byte[] x = read(n + " mask.bin");
-            if (x != null && x.length == 4096) d.mask = x;
+            if (x != null && x.length == d.w * d.h) d.mask = x;
             x = read(n + " height.bin");
-            if (x != null && x.length == 4096) d.height = x;
+            if (x != null && x.length == d.w * d.h) d.height = x;
+            d.loadExits(read(n + " exits.bin"));
             x = read(n + " start.bin");
             if (x != null) d.setStart(x);
             d.loadBlocks(read(n + " blocks.bin"));
@@ -234,26 +242,20 @@ public class FieldActivity extends Activity {
         try { o.write(data); } finally { o.close(); }
     }
 
-    /** PNG con los mismos colores que lee field/mask2bin.py, para que no pise lo guardado. */
-    private byte[] png(boolean heights) {
-        int[] col = { 0xFFFFFFFF, 0xFF000000, 0xFF0000FF, 0xFF00FF00 };
-        int[] px = new int[4096];
-        for (int i = 0; i < 4096; i++) {
-            if (heights) { int v = f.height[i] & 255; px[i] = 0xFF000000 | v << 16 | v << 8 | v; }
-            else px[i] = col[f.mask[i] & 3];
-        }
-        ByteArrayOutputStream o = new ByteArrayOutputStream();
-        Bitmap.createBitmap(px, 64, 64, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, o);
-        return o.toByteArray();
-    }
-
     private void save() {
         if (f == null) return;
         try {
+            byte[] pack = f.pack();
+            if (pack.length > FieldData.MAX_PACK) {
+                toast("El mapa ocupa " + pack.length / 1024 + " KB y en la ROM entran " + FieldData.MAX_PACK / 1024
+                    + " KB: usá menos bloques distintos o un tamaño menor. No se guardó.");
+                return;
+            }
+            write(name + " pack.bin", pack);
+            write(name + " size.bin", f.sizeBytes());
+            write(name + " exits.bin", f.exitBytes());
             write(name + " mask.bin", f.mask);
             write(name + " height.bin", f.height);
-            write(name + " mask.png", png(false));
-            write(name + " height.png", png(true));
             write(name + " map.bin", f.mapBytes());
             write(name + " start.bin", f.startBytes());
             write(name + " art.unc", f.art);
@@ -262,7 +264,7 @@ public class FieldActivity extends Activity {
             write(name + " cycle.bin", f.cycleBytes());
             dirty = false;
             status();
-            toast("Guardado " + name + ". Recompilá para verlo.");
+            toast("Guardado " + name + " (" + pack.length / 1024 + " KB en la ROM). Recompilá para verlo.");
         } catch (Exception e) { toast("Error al guardar: " + e.getMessage()); }
     }
 
@@ -272,6 +274,54 @@ public class FieldActivity extends Activity {
             .setPositiveButton("Salir", new DialogInterface.OnClickListener() {
                 public void onClick(DialogInterface d, int w) { finish(); } })
             .setNegativeButton("Seguir", null).show();
+    }
+
+    // ---------------------------------------------------------------- salidas y tamaño
+    private static String destination(int v) {
+        int z = v >> 8, a = (v & 255) + 1;
+        return (z < ZONES.length ? ZONES[z] : "zona " + z) + " " + a;
+    }
+
+    private void exitList() {
+        if (f == null) return;
+        String[] items = new String[FieldData.EXITS];
+        for (int i = 0; i < items.length; i++) items[i] = "Salida " + (i + 1) + " → " + destination(f.exits[i]);
+        new AlertDialog.Builder(this).setTitle("¿Qué salida pintar?").setItems(items, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface d, int w) { mode = COL; kind = FieldData.EXIT + w; status(); view.invalidate(); exitTarget(w); }
+        }).show();
+    }
+
+    private void exitTarget(final int i) {
+        final String[] items = new String[ZONES.length * 3];
+        for (int k = 0; k < items.length; k++) items[k] = ZONES[k / 3] + " " + (k % 3 + 1);
+        int z = f.exits[i] >> 8, a = f.exits[i] & 255;
+        new AlertDialog.Builder(this).setTitle("La salida " + (i + 1) + " lleva a…")
+            .setSingleChoiceItems(items, z < ZONES.length && a < 3 ? z * 3 + a : -1, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int k) {
+                    f.push(); f.exits[i] = (k / 3) << 8 | k % 3; dirty = true; status(); d.dismiss();
+                }
+            }).setNegativeButton("Dejar así", null).show();
+    }
+
+    private void sizeDialog() {
+        if (f == null) return;
+        String[] items = new String[SIZES.length];
+        for (int i = 0; i < items.length; i++) items[i] = SIZES[i][0] + " × " + SIZES[i][1] + " px";
+        new AlertDialog.Builder(this).setTitle("Tamaño (ahora " + f.w * 8 + " × " + f.h * 8 + ")").setItems(items, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface d, int k) {
+                final int nw = SIZES[k][0] / 8, nh = SIZES[k][1] / 8;
+                final Runnable go = new Runnable() { public void run() {
+                    f.push();
+                    if (!f.resize(nw, nh)) { f.undo(); toast("No entra la baldosa vacía"); return; }
+                    dirty = true; view.rebuild(); view.fit(); status();
+                } };
+                if (nw >= f.w && nh >= f.h) { go.run(); return; }
+                new AlertDialog.Builder(FieldActivity.this).setMessage("Se pierde lo que quede fuera del nuevo tamaño.")
+                    .setPositiveButton("Recortar", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface x, int w) { go.run(); } })
+                    .setNegativeButton("Cancelar", null).show();
+            }
+        }).show();
     }
 
     // ---------------------------------------------------------------- bloques
@@ -545,8 +595,9 @@ public class FieldActivity extends Activity {
 
     // ---------------------------------------------------------------- vista
     private class MapView extends View {
-        private final int[] px = new int[FieldData.SIZE * FieldData.SIZE];
-        private Bitmap bmp;
+        private Bitmap bmp, over;                   // el mapa (1:1) y la capa de colisión (1 punto por celda)
+        private final int[] cell = new int[64];
+        private int[] o = new int[0];
         private final Paint p = new Paint(), t = new Paint();
         private final Rect dst = new Rect();
         private float zoom = 1, ox, oy, lastX, lastY, lastD;
@@ -554,8 +605,19 @@ public class FieldActivity extends Activity {
 
         MapView(Context c) { super(c); }
 
+        private void cell(int x, int y) {
+            f.drawCell(cell, 0, 8, x, y);
+            bmp.setPixels(cell, 0, 8, x * 8, y * 8, 8, 8);
+        }
+
+        /** Dibuja todo el mapa (o, en la vista previa, solo las celdas que se mueven y se ven). */
         void rebuild() {
-            if (f == null) { bmp = null; invalidate(); return; }
+            if (f == null) { bmp = null; over = null; invalidate(); return; }
+            if (bmp == null || bmp.getWidth() != f.w * 8 || bmp.getHeight() != f.h * 8) {
+                if (bmp != null) bmp.recycle();
+                bmp = Bitmap.createBitmap(f.w * 8, f.h * 8, Bitmap.Config.RGB_565);
+                over = Bitmap.createBitmap(f.w, f.h, Bitmap.Config.ARGB_8888);
+            }
             byte[] art = f.art;
             int[] pal = null;
             if (playing) {                             // se dibuja con el cuadro y la paleta del momento
@@ -563,40 +625,76 @@ public class FieldActivity extends Activity {
                 pal = f.pal.clone();
                 System.arraycopy(f.palAt(clock), 0, f.pal, 0, 64);
             }
-            for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) f.drawCell(px, x, y);
+            if (playing) {
+                boolean[] moves = movingTiles();
+                boolean[][] color = cycledColors();
+                float s = 8 * zoom;
+                int x0 = Math.max(0, (int) (-ox / s)), x1 = Math.min(f.w - 1, (int) ((getWidth() - ox) / s));
+                int y0 = Math.max(0, (int) (-oy / s)), y1 = Math.min(f.h - 1, (int) ((getHeight() - oy) / s));
+                for (int y = y0; y <= y1; y++)
+                    for (int x = x0; x <= x1; x++) {
+                        int v = f.map[y * f.w + x], t = (v & 0x7FF) - FieldData.TILE_BASE;
+                        if (t >= 0 && t < moves.length && (moves[t] || usesAny(t, color[(v >> 13) & 3]))) cell(x, y);
+                    }
+            } else {
+                for (int y = 0; y < f.h; y++) for (int x = 0; x < f.w; x++) cell(x, y);
+            }
             f.art = art;
             if (pal != null) System.arraycopy(pal, 0, f.pal, 0, 64);
-            if (bmp == null) bmp = Bitmap.createBitmap(FieldData.SIZE, FieldData.SIZE, Bitmap.Config.ARGB_8888);
-            bmp.setPixels(px, 0, FieldData.SIZE, 0, 0, FieldData.SIZE, FieldData.SIZE);
             invalidate();
         }
 
+        private boolean[] movingTiles() {
+            boolean[] m = new boolean[f.art.length / 32];
+            for (FieldData.Anim a : f.anims) for (int t : a.tile) if (t - FieldData.TILE_BASE < m.length) m[t - FieldData.TILE_BASE] = true;
+            return m;
+        }
+
+        private boolean[][] cycledColors() {
+            boolean[][] c = new boolean[4][16];
+            for (int[] k : f.cycles) for (int i = k[2]; i < k[2] + k[3] && i < 16; i++) c[k[1] & 3][i] = true;
+            return c;
+        }
+
+        private boolean usesAny(int t, boolean[] colors) {
+            for (int i = t * 32; i < t * 32 + 32; i++)
+                if (colors[(f.art[i] >> 4) & 15] || colors[f.art[i] & 15]) return true;
+            return false;
+        }
+
+        private float fitZoom() {
+            return f == null ? 1 : Math.max(1, Math.min(getWidth(), getHeight())) / (float) (8 * Math.max(f.w, f.h));
+        }
+
         void fit() {
-            zoom = Math.max(1, Math.min(getWidth(), getHeight())) / (float) FieldData.SIZE;
+            zoom = fitZoom();
             ox = oy = 0;
             invalidate();
         }
 
         @Override protected void onDraw(Canvas c) {
-            if (bmp == null) return;
-            dst.set((int) ox, (int) oy, (int) (ox + FieldData.SIZE * zoom), (int) (oy + FieldData.SIZE * zoom));
+            if (bmp == null || f == null) return;
+            dst.set((int) ox, (int) oy, (int) (ox + f.w * 8 * zoom), (int) (oy + f.h * 8 * zoom));
             p.setFilterBitmap(false);
             c.drawBitmap(bmp, null, dst, p);
             float s = 8 * zoom;
             if (showOver && mode != STAMP && mode != PICK) {
-                t.setTextSize(s * 0.8f);
-                for (int y = 0; y < 64; y++)
-                    for (int x = 0; x < 64; x++) {
-                        float l = ox + x * s, u = oy + y * s;
-                        if (l + s < 0 || u + s < 0 || l > getWidth() || u > getHeight()) continue;
-                        int color, v = 0;
-                        if (mode == HEI) { v = f.height[y * 64 + x] & 255; color = v == 0 ? 0 : (Math.min(220, 50 + v * 12) << 24) | 0xFF8000; }
-                        else color = TINT[f.mask[y * 64 + x] & 3];
-                        if (color == 0) continue;
-                        t.setColor(color);
-                        c.drawRect(l, u, l + s, u + s, t);
-                        if (mode == HEI && s >= 20) { t.setColor(0xFFFFFFFF); c.drawText(String.valueOf(v), l + 1, u + s * 0.8f, t); }
-                    }
+                if (o.length != f.w * f.h) o = new int[f.w * f.h];
+                for (int i = 0; i < o.length; i++) {
+                    if (mode == HEI) { int v = f.height[i] & 255; o[i] = v == 0 ? 0 : (Math.min(220, 50 + v * 12) << 24) | 0xFF8000; }
+                    else o[i] = TINT[Math.min(f.mask[i] & 255, TINT.length - 1)];
+                }
+                over.setPixels(o, 0, f.w, 0, 0, f.w, f.h);
+                c.drawBitmap(over, null, dst, p);
+                if (s >= 20 && (mode == HEI || mode == COL)) {           // números: altura o salida
+                    t.setTextSize(s * 0.8f);
+                    t.setColor(0xFFFFFFFF);
+                    for (int y = Math.max(0, (int) (-oy / s)); y < f.h && oy + y * s < getHeight(); y++)
+                        for (int x = Math.max(0, (int) (-ox / s)); x < f.w && ox + x * s < getWidth(); x++) {
+                            int v = mode == HEI ? f.height[y * f.w + x] & 255 : (f.mask[y * f.w + x] & 255) - 2;
+                            if (v > 0) c.drawText(String.valueOf(v), ox + x * s + 1, oy + y * s + s * 0.8f, t);
+                        }
+                }
             }
             float mx = ox + f.startX * zoom, my = oy + (f.startY + FieldData.FEET) * zoom;
             t.setColor(0xFFFFFFFF); c.drawCircle(mx, my, 6 * zoom, t);
@@ -605,7 +703,7 @@ public class FieldActivity extends Activity {
 
         private void touchCell(float x, float y) {
             int mx = (int) Math.floor((x - ox) / zoom), my = (int) Math.floor((y - oy) / zoom);
-            if (mx < 0 || my < 0 || mx >= FieldData.SIZE || my >= FieldData.SIZE) return;
+            if (mx < 0 || my < 0 || mx >= f.w * 8 || my >= f.h * 8) return;
             int cx = mx / 8, cy = my / 8;
             if (mode == PICK) { blockNo = f.addBlock(f.pick(cx, cy)); mode = STAMP; status(); invalidate(); stroke = false; return; }
             if (!stroke) { f.push(); stroke = true; dirty = true; status(); }
@@ -617,11 +715,10 @@ public class FieldActivity extends Activity {
                 for (int j = 0; j < side; j++)
                     for (int i = 0; i < side; i++) {
                         int bx = (cx & ~1) + (i - side / 2) * 2, by = (cy & ~1) + (j - side / 2) * 2;
-                        if (bx < 0 || by < 0 || bx >= 64 || by >= 64) continue;
+                        if (bx < 0 || by < 0 || bx >= f.w || by >= f.h) continue;
                         f.stamp(bx, by, f.blocks.get(blockNo));
-                        for (int k = 0; k < 4; k++) f.drawCell(px, bx + k % 2, by + k / 2);
+                        for (int k = 0; k < 4; k++) cell(bx + k % 2, by + k / 2);
                     }
-                bmp.setPixels(px, 0, FieldData.SIZE, 0, 0, FieldData.SIZE, FieldData.SIZE);
             }
             invalidate();
         }
@@ -634,7 +731,7 @@ public class FieldActivity extends Activity {
                 float x = (e.getX(0) + e.getX(1)) / 2, y = (e.getY(0) + e.getY(1)) / 2;
                 float d = (float) Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1));
                 if (a == MotionEvent.ACTION_MOVE && two && lastD > 0) {
-                    float z = Math.max(0.5f, Math.min(12f, zoom * d / lastD));
+                    float z = Math.max(fitZoom(), Math.min(12f, zoom * d / lastD));
                     ox = x - (lastX - ox) * z / zoom;
                     oy = y - (lastY - oy) * z / zoom;
                     zoom = z;

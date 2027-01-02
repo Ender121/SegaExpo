@@ -253,6 +253,7 @@ public class FieldActivity extends Activity {
             }
             write(name + " pack.bin", pack);
             write(name + " size.bin", f.sizeBytes());
+            write(name + " pal.bin", f.palRaw);
             write(name + " exits.bin", f.exitBytes());
             write(name + " mask.bin", f.mask);
             write(name + " height.bin", f.height);
@@ -526,7 +527,8 @@ public class FieldActivity extends Activity {
     // ---------------------------------------------------------------- ciclos de paleta
     private void cycleList() {
         final ArrayList<String> items = new ArrayList<String>();
-        for (int[] c : f.cycles) items.add("Línea " + c[1] + ", colores " + c[2] + " a " + (c[2] + c[3] - 1) + ", velocidad " + c[0]);
+        for (int[] c : f.cycles) items.add("Línea " + c[1] + ", colores " + c[2] + " a " + (c[2] + c[3] - 1) + ", velocidad " + (c[0] & ~FieldData.REVERSE)
+            + ((c[0] & FieldData.REVERSE) != 0 ? ", invertido" : ""));
         if (f.cycles.size() < FieldData.MAX_CYCLES) items.add("+ Nuevo ciclo");
         new AlertDialog.Builder(this).setTitle("Ciclos de paleta").setItems(items.toArray(new String[0]), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface d, int w) { cycleDialog(w < f.cycles.size() ? w : -1); }
@@ -539,21 +541,51 @@ public class FieldActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(24, 8, 24, 8);
         final int[] line = { 0 }, first = { 0 }, count = { 0 }, speed = { 0 };
+        final int[][] swaps = new int[64][];           // cambios de orden, se aplican con «Listo»
+        final int[] swapped = { 0 }, picked = { -1 };
+        final int[] colors = new int[64];
+        System.arraycopy(f.pal, 0, colors, 0, 64);
         final View swatch = new View(this) {
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (e.getActionMasked() != MotionEvent.ACTION_DOWN) return true;
+                int k = (int) (e.getX() * 16 / getWidth());
+                if (k < 1 || k > 15) return true;                  // el 0 es transparente
+                if (picked[0] < 0 || picked[0] == k) picked[0] = picked[0] == k ? -1 : k;
+                else if (swapped[0] < swaps.length) {
+                    swaps[swapped[0]++] = new int[] { line[0], picked[0], k };
+                    int a = line[0] * 16 + picked[0], b = line[0] * 16 + k, t = colors[a];
+                    colors[a] = colors[b]; colors[b] = t;
+                    picked[0] = -1;
+                }
+                invalidate();
+                return true;
+            }
             @Override protected void onDraw(Canvas g) {
                 Paint p = new Paint();
                 float s = getWidth() / 16f;
                 for (int k = 0; k < 16; k++) {
                     boolean in = k >= first[0] && k < first[0] + count[0];
-                    p.setColor(f.color(line[0], k));
+                    if (k == picked[0]) {
+                        p.setColor(0xFF808080);
+                        g.drawRect(k * s - 2, 0, (k + 1) * s, getHeight(), p);
+                    }
+                    p.setColor(k == 0 ? 0xFF000000 : colors[line[0] * 16 + k]);
                     g.drawRect(k * s, in ? 0 : s / 2, (k + 1) * s - 2, in ? s * 1.5f : s, p);
                 }
             }
         };
         box.addView(swatch, new LinearLayout.LayoutParams(-1, (int) (36 * getResources().getDisplayMetrics().density)));
-        SeekBar[] bars = {
-            slider(box, "Línea", 2, 3, c[1], line), slider(box, "Primer color", 1, 14, c[2], first),
-            slider(box, "Cantidad de colores", 2, 15, c[3], count), slider(box, "Velocidad (menos = más rápido)", 1, 60, c[0], speed) };
+        TextView help = new TextView(this);
+        help.setText("Para cambiar el orden, tocá un color y después otro: se intercambian (también en el dibujo).");
+        box.addView(help);
+        slider(box, "Línea", 2, 3, c[1], line);
+        slider(box, "Primer color", 1, 14, c[2], first);
+        slider(box, "Cantidad de colores", 2, 15, c[3], count);
+        slider(box, "Velocidad (menos = más rápido)", 1, 60, c[0] & ~FieldData.REVERSE, speed);
+        final CheckBox back = new CheckBox(this);
+        back.setText("Invertir el sentido");
+        back.setChecked((c[0] & FieldData.REVERSE) != 0);
+        box.addView(back);
         final Runnable redraw = new Runnable() { public void run() { swatch.invalidate(); swatch.postDelayed(this, 150); } };
         swatch.post(redraw);
         ScrollView sv = new ScrollView(this);
@@ -562,9 +594,10 @@ public class FieldActivity extends Activity {
             .setPositiveButton("Listo", new DialogInterface.OnClickListener() {
                 public void onClick(DialogInterface d, int w) {
                     f.push();
-                    int[] n = { speed[0], line[0], first[0], Math.min(count[0], 16 - first[0]) };
+                    for (int k = 0; k < swapped[0]; k++) f.swapColors(swaps[k][0], swaps[k][1], swaps[k][2]);
+                    int[] n = { speed[0] | (back.isChecked() ? FieldData.REVERSE : 0), line[0], first[0], Math.min(count[0], 16 - first[0]) };
                     if (i >= 0) f.cycles.set(i, n); else f.cycles.add(n);
-                    dirty = true; status(); play(true);
+                    dirty = true; status(); view.rebuild(); play(true);
                 } }).setNegativeButton("Cancelar", null);
         if (i >= 0) b.setNeutralButton("Borrar", new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface d, int w) { f.push(); f.cycles.remove(i); dirty = true; view.rebuild(); status(); } });

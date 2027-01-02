@@ -10,7 +10,8 @@ import java.util.Arrays;
  * "NOMBRE start.bin" (x, y en palabras: centro de Sonic),
  * "NOMBRE blocks.bin" (bloques de 16×16 de la lista: 4 palabras cada uno),
  * "NOMBRE anim.bin" (cantidad; por animación: velocidad, cuadros, 4 baldosas y 128 bytes por cuadro),
- * "NOMBRE cycle.bin" (cantidad; por ciclo: velocidad, línea, primer color, cantidad de colores),
+ * "NOMBRE cycle.bin" (cantidad; por ciclo: velocidad, línea, primer color, cantidad de colores;
+ * el bit 15 de la velocidad invierte el sentido),
  * "NOMBRE size.bin" (ancho y alto en celdas; sin él, 64×64),
  * "NOMBRE exits.bin" (8 palabras: zona*256 + acto de cada salida),
  * "NOMBRE pack.bin": lo único del mapa que lee el juego. Palabras: ancho, alto, x, y del inicio,
@@ -19,6 +20,8 @@ import java.util.Arrays;
  */
 final class FieldData {
     static final int FEET = 19, TILE_BASE = 0x100;
+    static final int REVERSE = 0x8000;                        // en la velocidad de un ciclo
+    byte[] palRaw = new byte[64];                             // pal.bin; no se modifica en el lugar
     static final int MAX_CELLS = 256, MAX_PACK = 100000;     // lo que entra libre en la ROM
     static final int EXITS = 8, EXIT = 3;                    // máscara 3..10 = salida 1..8
     int w = 64, h = 64;                                      // celdas
@@ -54,7 +57,17 @@ final class FieldData {
     static int word(byte[] b, int i) { return ((b[i] & 255) << 8) | (b[i + 1] & 255); }
 
     void setPal(byte[] b) {
+        palRaw = Arrays.copyOf(b, 64);
         for (int i = 0; i < 32 && i * 2 + 1 < b.length; i++) pal[32 + i] = argb(word(b, i * 2));
+    }
+
+    /** Intercambia dos colores de la línea 2 o 3 (cambia el dibujo y el orden en que rotan). */
+    void swapColors(int line, int a, int b) {
+        byte[] o = palRaw.clone();
+        int x = ((line - 2) * 16 + a) * 2, y = ((line - 2) * 16 + b) * 2;
+        o[x] = palRaw[y]; o[x + 1] = palRaw[y + 1];
+        o[y] = palRaw[x]; o[y + 1] = palRaw[x + 1];
+        setPal(o);
     }
 
     void setMap(byte[] b) {
@@ -327,7 +340,7 @@ final class FieldData {
         cycles.clear();
         if (b == null || b.length < 2) return;
         for (int i = 0, at = 2; i < word(b, 0) && at + 8 <= b.length; i++, at += 8)
-            cycles.add(new int[] { Math.max(1, word(b, at)), word(b, at + 2), word(b, at + 4), word(b, at + 6) });
+            cycles.add(new int[] { (word(b, at) & ~REVERSE) == 0 ? word(b, at) | 1 : word(b, at), word(b, at + 2), word(b, at + 4), word(b, at + 6) });
     }
 
     /** Paleta tal como la deja el juego después de t cuadros de video. */
@@ -336,7 +349,8 @@ final class FieldData {
         for (int[] c : cycles) {
             int base = c[1] * 16 + c[2], n = c[3];
             if (n < 2 || base < 0 || base + n > 64) continue;
-            int step = (int) (t / Math.max(1, c[0]) % n);
+            int step = (int) (t / Math.max(1, c[0] & ~REVERSE) % n);
+            if ((c[0] & REVERSE) != 0) step = (n - step) % n;
             int[] from = Arrays.copyOfRange(o, base, base + n);
             for (int k = 0; k < n; k++) o[base + k] = from[(k - step + n) % n];
         }
@@ -463,7 +477,7 @@ final class FieldData {
         for (Anim a : anims) an.add(a.copy());
         ArrayList<int[]> cy = new ArrayList<int[]>();
         for (int[] c : cycles) cy.add(c.clone());
-        undo.add(new Object[] { mask.clone(), height.clone(), map.clone(), new int[] { startX, startY, w, h }, art, list, an, cy, exits.clone() });   // art no se modifica en el lugar
+        undo.add(new Object[] { mask.clone(), height.clone(), map.clone(), new int[] { startX, startY, w, h }, art, list, an, cy, exits.clone(), palRaw });   // art no se modifica en el lugar
         if (undo.size() > 20) undo.remove(0);
     }
 
@@ -476,6 +490,7 @@ final class FieldData {
         w = ((int[]) u[3])[2];
         h = ((int[]) u[3])[3];
         System.arraycopy((int[]) u[8], 0, exits, 0, EXITS);
+        setPal((byte[]) u[9]);
         startX = ((int[]) u[3])[0];
         startY = ((int[]) u[3])[1];
         art = (byte[]) u[4];
